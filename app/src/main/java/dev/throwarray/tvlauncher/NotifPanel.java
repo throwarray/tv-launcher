@@ -1,0 +1,229 @@
+package dev.throwarray.tvlauncher;
+
+import android.app.Notification;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.graphics.drawable.StateListDrawable;
+import android.service.notification.StatusBarNotification;
+import android.text.TextUtils;
+import android.text.format.DateUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Right-edge notification centre. Each row opens its notification on OK; a separate focusable ✕ on the right
+ * dismisses it. No nested menus.
+ */
+final class NotifPanel extends LinearLayout {
+    interface Host {
+        void grantAccess();
+        void close();
+    }
+
+    private static final class Row {
+        View main, dismiss;
+    }
+
+    private final Host host;
+    private final LinearLayout list;
+    private final TextView empty, grant, clear;
+
+    NotifPanel(final Context c, final Host host) {
+        super(c);
+        this.host = host;
+        setOrientation(VERTICAL);
+        setBackgroundColor(0xF2161C24);
+        int pad = UI.dp(c, 20);
+        setPadding(pad, pad, pad, pad);
+        setClickable(true);
+
+        TextView title = new TextView(c);
+        title.setText("Notifications");
+        title.setTextColor(UI.TEXT);
+        title.setTextSize(22);
+        addView(title);
+
+        LinearLayout bar = new LinearLayout(c);
+        bar.setOrientation(HORIZONTAL);
+        clear = UI.chip(c, "Clear all");
+        clear.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) {
+                NotifService s = NotifService.instance;
+                if (s != null) s.cancelAllNotifications();
+            }
+        });
+        TextView close = UI.chip(c, "Close");
+        close.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { host.close(); }
+        });
+        LayoutParams bp = new LayoutParams(-2, -2);
+        bp.rightMargin = UI.dp(c, 8);
+        bar.addView(clear, bp);
+        bar.addView(close);
+        LayoutParams barLp = new LayoutParams(-2, -2);
+        barLp.topMargin = UI.dp(c, 10);
+        barLp.bottomMargin = UI.dp(c, 10);
+        addView(bar, barLp);
+
+        grant = UI.chip(c, "Grant notification access");
+        grant.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { host.grantAccess(); }
+        });
+        addView(grant);
+
+        empty = new TextView(c);
+        empty.setTextColor(UI.DIM);
+        empty.setTextSize(15);
+        empty.setPadding(0, UI.dp(c, 10), 0, 0);
+        addView(empty);
+
+        ScrollView sv = new ScrollView(c);
+        sv.setVerticalScrollBarEnabled(false);
+        list = new LinearLayout(c);
+        list.setOrientation(VERTICAL);
+        sv.addView(list, new ScrollView.LayoutParams(-1, -2));
+        addView(sv, new LayoutParams(-1, 0, 1f));
+    }
+
+    private View row(final Context c, final StatusBarNotification s) {
+        PackageManager pm = c.getPackageManager();
+        final Row r = new Row();
+        LinearLayout wrap = new LinearLayout(c);
+        wrap.setOrientation(HORIZONTAL);
+        wrap.setGravity(Gravity.CENTER_VERTICAL);
+        LayoutParams wp = new LayoutParams(-1, -2);
+        wp.bottomMargin = UI.dp(c, 6);
+        wrap.setLayoutParams(wp);
+
+        LinearLayout main = new LinearLayout(c);
+        main.setOrientation(HORIZONTAL);
+        main.setGravity(Gravity.CENTER_VERTICAL);
+        int p = UI.dp(c, 10);
+        main.setPadding(p, p, p, p);
+        main.setFocusable(true);
+        main.setClickable(true);
+        StateListDrawable sl = new StateListDrawable();
+        sl.addState(new int[]{android.R.attr.state_focused}, UI.rect(0x883D7BD9, UI.dp(c, 10), 0, 0));
+        sl.addState(new int[]{}, UI.rect(0, UI.dp(c, 10), 0, 0));
+        main.setBackground(sl);
+        wrap.addView(main, new LayoutParams(0, -2, 1f));
+        r.main = main;
+
+        ImageView icon = new ImageView(c);
+        try {
+            icon.setImageDrawable(pm.getApplicationIcon(s.getPackageName()));
+        } catch (Exception ignored) {
+        }
+        main.addView(icon, new LayoutParams(UI.dp(c, 40), UI.dp(c, 40)));
+
+        LinearLayout col = new LinearLayout(c);
+        col.setOrientation(VERTICAL);
+        LayoutParams cp = new LayoutParams(0, -2, 1f);
+        cp.leftMargin = p;
+        main.addView(col, cp);
+
+        Notification n = s.getNotification();
+        CharSequence title = n.extras.getCharSequence(Notification.EXTRA_TITLE);
+        CharSequence text = n.extras.getCharSequence(Notification.EXTRA_TEXT);
+        String app;
+        try {
+            app = pm.getApplicationLabel(pm.getApplicationInfo(s.getPackageName(), 0)).toString();
+        } catch (Exception e) {
+            app = s.getPackageName();
+        }
+        String when = DateUtils.getRelativeTimeSpanString(s.getPostTime()).toString();
+        col.addView(line(c, app + " · " + when + (s.isOngoing() ? " · ongoing" : ""), UI.DIM, 12, 1));
+        if (!TextUtils.isEmpty(title)) col.addView(line(c, title.toString(), UI.TEXT, 15, 1));
+        if (!TextUtils.isEmpty(text)) col.addView(line(c, text.toString(), 0xFFC5CCD6, 13, 2));
+
+        final PendingIntent pi = n.contentIntent;
+        main.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) {
+                if (pi == null) {
+                    Dialogs.toast(c, "This notification has nothing to open");
+                    return;
+                }
+                try {
+                    pi.send();
+                    host.close();
+                } catch (PendingIntent.CanceledException e) {
+                    Dialogs.toast(c, "That notification can't be opened any more");
+                }
+            }
+        });
+
+        if (!s.isOngoing()) {
+            TextView x = UI.chip(c, "✕");
+            x.setContentDescription("Dismiss");
+            x.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) {
+                    NotifService svc = NotifService.instance;
+                    if (svc != null) svc.cancelNotification(s.getKey());
+                }
+            });
+            LayoutParams xp = new LayoutParams(-2, -2);
+            xp.leftMargin = UI.dp(c, 6);
+            wrap.addView(x, xp);
+            r.dismiss = x;
+        }
+        wrap.setTag(r);
+        return wrap;
+    }
+
+    private static TextView line(Context c, String s, int color, int sp, int maxLines) {
+        TextView t = new TextView(c);
+        t.setText(s);
+        t.setTextColor(color);
+        t.setTextSize(sp);
+        t.setMaxLines(maxLines);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        return t;
+    }
+
+    /** Rebuilds the rows, keeping focus on the same position (and on its ✕ if that was focused). */
+    void refresh() {
+        Context c = getContext();
+        int idx = -1;
+        boolean onDismiss = false;
+        View f = findFocus();
+        if (f != null) {
+            for (int i = 0; i < list.getChildCount(); i++) {
+                Row r = (Row) list.getChildAt(i).getTag();
+                if (f == r.main || f == r.dismiss) {
+                    idx = i;
+                    onDismiss = f == r.dismiss;
+                }
+            }
+        }
+        boolean access = NotifService.instance != null;
+        List<StatusBarNotification> data = new ArrayList<>(NotifService.active);
+        list.removeAllViews();
+        for (StatusBarNotification s : data) list.addView(row(c, s));
+        grant.setVisibility(access ? GONE : VISIBLE);
+        clear.setVisibility(access ? VISIBLE : GONE);
+        empty.setVisibility(data.isEmpty() ? VISIBLE : GONE);
+        empty.setText(access ? "No notifications" : "Notification access is off, so nothing can be shown.");
+        if (idx >= 0) {
+            if (list.getChildCount() == 0) {
+                (access ? clear : grant).requestFocus();
+            } else {
+                Row r = (Row) list.getChildAt(Math.min(idx, list.getChildCount() - 1)).getTag();
+                (onDismiss && r.dismiss != null ? r.dismiss : r.main).requestFocus();
+            }
+        }
+    }
+
+    void focusFirst() {
+        if (list.getChildCount() > 0) ((Row) list.getChildAt(0).getTag()).main.requestFocus();
+        else if (grant.getVisibility() == VISIBLE) grant.requestFocus();
+        else clear.requestFocus();
+    }
+}

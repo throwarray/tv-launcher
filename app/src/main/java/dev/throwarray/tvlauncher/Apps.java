@@ -1,0 +1,300 @@
+package dev.throwarray.tvlauncher;
+
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.pm.LauncherApps;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.content.pm.ShortcutInfo;
+import android.content.res.AssetManager;
+import android.content.res.Resources;
+import android.content.res.XmlResourceParser;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
+import android.os.Build;
+
+import org.xmlpull.v1.XmlPullParser;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+
+/** App discovery, icon resolution (banner / icon / manifest roundIcon) and shortcut tiles. */
+final class Apps {
+    private Apps() {}
+
+    static final class Res {
+        Drawable d;
+        boolean banner, round;
+    }
+
+    private static final Map<String, Res> cache = new HashMap<>();
+
+    static void clearCache() {
+        cache.clear();
+    }
+
+    // ---------------------------------------------------------------- discovery
+
+    private static LinkedHashMap<String, ResolveInfo> scan(Context c) {
+        PackageManager pm = c.getPackageManager();
+        LinkedHashMap<String, ResolveInfo> out = new LinkedHashMap<>();
+        Set<String> leanbackPkgs = new HashSet<>();
+        Intent lb = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER);
+        for (ResolveInfo ri : pm.queryIntentActivities(lb, 0)) {
+            ActivityInfo ai = ri.activityInfo;
+            if (ai.packageName.equals(c.getPackageName())) continue;
+            out.put("app:" + ai.packageName + "/" + ai.name, ri);
+            leanbackPkgs.add(ai.packageName);
+        }
+        // Apps with only a phone-style launcher entry still get a tile.
+        Intent ln = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        for (ResolveInfo ri : pm.queryIntentActivities(ln, 0)) {
+            ActivityInfo ai = ri.activityInfo;
+            if (ai.packageName.equals(c.getPackageName()) || leanbackPkgs.contains(ai.packageName)) continue;
+            out.put("app:" + ai.packageName + "/" + ai.name, ri);
+        }
+        return out;
+    }
+
+    /** Adds new apps to All Apps, drops uninstalled ones. Returns true if anything changed. */
+    static boolean sync(Context c, Store st) {
+        PackageManager pm = c.getPackageManager();
+        LinkedHashMap<String, ResolveInfo> found = scan(c);
+        boolean changed = false;
+
+        Iterator<Item> it = st.items.iterator();
+        Set<String> existing = new HashSet<>();
+        while (it.hasNext()) {
+            Item i = it.next();
+            if (i.type == Item.APP && !found.containsKey(i.key)) {
+                it.remove();
+                changed = true;
+            } else {
+                existing.add(i.key);
+                if (i.type == Item.APP) {
+                    String l = found.get(i.key).loadLabel(pm).toString();
+                    if (!l.equals(i.defaultLabel)) {
+                        i.defaultLabel = l;
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        ArrayList<Item> added = new ArrayList<>();
+        for (Map.Entry<String, ResolveInfo> e : found.entrySet()) {
+            if (existing.contains(e.getKey())) continue;
+            ActivityInfo ai = e.getValue().activityInfo;
+            Item n = new Item();
+            n.type = Item.APP;
+            n.key = e.getKey();
+            n.pkg = ai.packageName;
+            n.cls = ai.name;
+            n.defaultLabel = e.getValue().loadLabel(pm).toString();
+            n.group = Store.ALL;
+            added.add(n);
+        }
+        Collections.sort(added, new Comparator<Item>() {
+            @Override public int compare(Item a, Item b) {
+                return a.defaultLabel.compareToIgnoreCase(b.defaultLabel);
+            }
+        });
+        st.items.addAll(added);
+        if (st.normalize()) changed = true;
+        if (changed || !added.isEmpty()) {
+            st.save();
+            return true;
+        }
+        return false;
+    }
+
+    // ---------------------------------------------------------------- icons
+
+    static Res resolve(Context c, Item it) {
+        String ck = it.key + "|" + it.iconMode;
+        Res r = cache.get(ck);
+        if (r == null) {
+            r = load(c, it);
+            cache.put(ck, r);
+        }
+        Res out = new Res();
+        out.banner = r.banner;
+        out.round = r.round;
+        Drawable.ConstantState cs = r.d.getConstantState();
+        out.d = cs != null ? cs.newDrawable(c.getResources()).mutate() : r.d;
+        return out;
+    }
+
+    private static Res load(Context c, Item it) {
+        PackageManager pm = c.getPackageManager();
+        Res r = new Res();
+        try {
+            if (it.type == Item.APP) {
+                ActivityInfo ai = pm.getActivityInfo(new ComponentName(it.pkg, it.cls), 0);
+                Drawable icon = ai.loadIcon(pm);
+                switch (it.iconMode) {
+                    case Item.MODE_ICON:
+                        r.d = icon;
+                        break;
+                    case Item.MODE_ROUND: {
+                        Drawable rd = roundIcon(c, it.pkg, it.cls);
+                        r.d = rd != null ? rd : icon;
+                        r.round = true;
+                        break;
+                    }
+                    default: { // AUTO and BANNER: banner when the app has one
+                        Drawable b = ai.loadBanner(pm);
+                        if (b != null) {
+                            r.d = b;
+                            r.banner = true;
+                        } else {
+                            r.d = icon;
+                        }
+                    }
+                }
+            } else {
+                File f = iconFile(c, it);
+                if (f.exists()) {
+                    Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath());
+                    if (bmp != null) r.d = new BitmapDrawable(c.getResources(), bmp);
+                }
+                if (r.d == null && it.pkg != null) r.d = pm.getApplicationIcon(it.pkg);
+                r.round = it.iconMode == Item.MODE_ROUND;
+            }
+        } catch (Exception ignored) {
+        }
+        if (r.d == null) r.d = pm.getDefaultActivityIcon();
+        return r;
+    }
+
+    /**
+     * Reads android:roundIcon out of the target app's AndroidManifest.xml (activity first, then
+     * application). PackageManager has no public accessor for it.
+     */
+    static Drawable roundIcon(Context c, String pkg, String cls) {
+        final String ns = "http://schemas.android.com/apk/res/android";
+        try {
+            Resources r = c.getPackageManager().getResourcesForApplication(pkg);
+            AssetManager am = r.getAssets();
+            for (int cookie = 0; cookie <= 8; cookie++) {
+                XmlResourceParser p = null;
+                try {
+                    p = am.openXmlResourceParser(cookie, "AndroidManifest.xml");
+                    String mPkg = null;
+                    int appRes = 0, actRes = 0;
+                    int ev;
+                    while ((ev = p.next()) != XmlPullParser.END_DOCUMENT) {
+                        if (ev != XmlPullParser.START_TAG) continue;
+                        String tag = p.getName();
+                        if (tag.equals("manifest")) {
+                            mPkg = p.getAttributeValue(null, "package");
+                        } else if (tag.equals("application")) {
+                            appRes = p.getAttributeResourceValue(ns, "roundIcon", 0);
+                        } else if (tag.equals("activity") || tag.equals("activity-alias")) {
+                            String name = p.getAttributeValue(ns, "name");
+                            if (name != null && mPkg != null && sameClass(name, mPkg, cls)) {
+                                actRes = p.getAttributeResourceValue(ns, "roundIcon", 0);
+                            }
+                        }
+                    }
+                    if (!pkg.equals(mPkg)) continue; // wrong asset cookie, try the next one
+                    int id = actRes != 0 ? actRes : appRes;
+                    return id != 0 ? r.getDrawable(id, null) : null;
+                } catch (Throwable ignored) {
+                } finally {
+                    if (p != null) p.close();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static boolean sameClass(String name, String pkg, String cls) {
+        if (name.equals(cls)) return true;
+        if (name.startsWith(".")) return (pkg + name).equals(cls);
+        return !name.contains(".") && (pkg + "." + name).equals(cls);
+    }
+
+    // ---------------------------------------------------------------- shortcuts
+
+    static File iconFile(Context c, Item it) {
+        return new File(c.getFilesDir(), "sc_" + it.key.replaceAll("[^A-Za-z0-9]", "_") + ".png");
+    }
+
+    static void saveIcon(Context c, Item it, Drawable d) {
+        if (d == null) return;
+        try {
+            int s = 256;
+            Bitmap b = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
+            Canvas cv = new Canvas(b);
+            d.setBounds(0, 0, s, s);
+            d.draw(cv);
+            FileOutputStream o = new FileOutputStream(iconFile(c, it));
+            b.compress(Bitmap.CompressFormat.PNG, 100, o);
+            o.close();
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Adds a LauncherApps shortcut as a tile (idempotent). Needs the default-home role to read its icon. */
+    static boolean addShortcut(Context c, Store st, ShortcutInfo si) {
+        if (Build.VERSION.SDK_INT < 25) return false;
+        String key = "sc:" + si.getPackage() + "/" + si.getId();
+        if (st.find(key) != null) return false;
+        Item n = new Item();
+        n.type = Item.SHORTCUT;
+        n.key = key;
+        n.pkg = si.getPackage();
+        n.shortcutId = si.getId();
+        CharSequence l = si.getShortLabel();
+        n.defaultLabel = l != null ? l.toString() : si.getId();
+        st.items.add(n);
+        st.normalize();
+        try {
+            LauncherApps la = (LauncherApps) c.getSystemService(Context.LAUNCHER_APPS_SERVICE);
+            saveIcon(c, n, la.getShortcutIconDrawable(si, 0));
+        } catch (Exception ignored) {
+        }
+        st.save();
+        clearCache();
+        return true;
+    }
+
+    /** Adds a legacy intent-based shortcut as a tile. */
+    static void addLegacyShortcut(Context c, Store st, Intent target, String name, Drawable icon) {
+        Item n = new Item();
+        n.type = Item.SHORTCUT;
+        n.key = "sc:" + java.util.UUID.randomUUID();
+        n.intentUri = target.toUri(0);
+        n.defaultLabel = name != null ? name : "Shortcut";
+        if (target.getComponent() != null) n.pkg = target.getComponent().getPackageName();
+        else n.pkg = target.getPackage();
+        saveIcon(c, n, icon);
+        st.items.add(n);
+        st.normalize();
+        st.save();
+        clearCache();
+    }
+
+    static void deleteShortcut(Context c, Store st, Item it) {
+        st.items.remove(it);
+        iconFile(c, it).delete();
+        st.save();
+        clearCache();
+    }
+}

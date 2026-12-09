@@ -1,0 +1,48 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace = 'dev.throwarray.tvlauncher'
+    compileSdk = 34
+
+    defaultConfig {
+        applicationId = 'dev.throwarray.tvlauncher'
+        minSdk = 24
+        targetSdk = 30
+        versionCode = 1
+        versionName = '1.0'
+    }
+
+    buildFeatures {
+        buildConfig = false
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
+    }
+
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
+}
+
+dependencies {
+    implementation 'dev.rikka.shizuku:api:13.1.5'
+    implementation 'dev.rikka.shizuku:provider:13.1.5'
+}
+
+tasks.configureEach { task ->
+    if (task.name.endsWith('DependencyData') || task.name.startsWith('lintVital')) {
+        task.enabled = false
+    }
+}
