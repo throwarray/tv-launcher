@@ -12,8 +12,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /** Feeds the tile badges, header count and notification centre. */
@@ -25,6 +27,60 @@ public class NotifService extends NotificationListenerService {
     static volatile int total;
 
     private static final Handler main = new Handler(Looper.getMainLooper());
+
+    // "Read" is launcher-side state: id = key + post time, so an updated notification becomes unread again.
+    private static final Set<String> readIds = new HashSet<>();
+    private static boolean readLoaded;
+
+    static synchronized void loadRead(Context c) {
+        if (readLoaded) return;
+        readLoaded = true;
+        Set<String> s = c.getApplicationContext().getSharedPreferences("notif", Context.MODE_PRIVATE).getStringSet("read", null);
+        if (s != null) readIds.addAll(s);
+    }
+
+    private static String idOf(StatusBarNotification s) {
+        return s.getKey() + "|" + s.getPostTime();
+    }
+
+    static synchronized boolean isRead(StatusBarNotification s) {
+        return readIds.contains(idOf(s));
+    }
+
+    private static void persist(Context c) {
+        c.getApplicationContext().getSharedPreferences("notif", Context.MODE_PRIVATE)
+                .edit().putStringSet("read", new HashSet<>(readIds)).apply();
+    }
+
+    static synchronized void setRead(Context c, StatusBarNotification s, boolean read) {
+        loadRead(c);
+        if (read) readIds.add(idOf(s));
+        else readIds.remove(idOf(s));
+        persist(c);
+        recompute();
+    }
+
+    static synchronized void markAllRead(Context c) {
+        loadRead(c);
+        for (StatusBarNotification s : active) if (!s.isOngoing()) readIds.add(idOf(s));
+        persist(c);
+        recompute();
+    }
+
+    /** Recounts badges/total from the active list (ongoing and read notifications aren't counted) and notifies. */
+    static void recompute() {
+        Map<String, Integer> m = new HashMap<>();
+        int t = 0;
+        for (StatusBarNotification s : active) {
+            if (s.isOngoing() || isRead(s)) continue;
+            Integer old = m.get(s.getPackageName());
+            m.put(s.getPackageName(), old == null ? 1 : old + 1);
+            t++;
+        }
+        counts = m;
+        total = t;
+        fire();
+    }
 
     static int countFor(String pkg) {
         Integer n = pkg == null ? null : counts.get(pkg);
@@ -38,6 +94,7 @@ public class NotifService extends NotificationListenerService {
 
     @Override public void onListenerConnected() {
         instance = this;
+        loadRead(this);
         refresh();
     }
 
@@ -59,21 +116,16 @@ public class NotifService extends NotificationListenerService {
 
     private void refresh() {
         List<StatusBarNotification> list = new ArrayList<>();
-        Map<String, Integer> m = new HashMap<>();
-        int t = 0;
+        boolean ok = false;
         try {
-            StatusBarNotification[] a = getActiveNotifications();
-            if (a != null) {
-                for (StatusBarNotification s : a) {
+            StatusBarNotification[] arr = getActiveNotifications();
+            if (arr != null) {
+                for (StatusBarNotification s : arr) {
                     if ((s.getNotification().flags & Notification.FLAG_GROUP_SUMMARY) != 0) continue;
                     list.add(s);
-                    if (!s.isOngoing()) { // ongoing (media, downloads) shown in the centre, not counted
-                        Integer old = m.get(s.getPackageName());
-                        m.put(s.getPackageName(), old == null ? 1 : old + 1);
-                        t++;
-                    }
                 }
             }
+            ok = true;
         } catch (Exception ignored) {
         }
         Collections.sort(list, new Comparator<StatusBarNotification>() {
@@ -81,10 +133,16 @@ public class NotifService extends NotificationListenerService {
                 return Long.compare(y.getPostTime(), x.getPostTime());
             }
         });
+        if (ok) { // forget read marks of notifications that no longer exist
+            Set<String> ids = new HashSet<>();
+            for (StatusBarNotification s : list) ids.add(idOf(s));
+            synchronized (NotifService.class) {
+                loadRead(this);
+                if (readIds.retainAll(ids)) persist(this);
+            }
+        }
         active = list;
-        counts = m;
-        total = t;
-        fire();
+        recompute();
     }
 
     private static void fire() {

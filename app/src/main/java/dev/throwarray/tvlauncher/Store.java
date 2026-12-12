@@ -10,6 +10,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -17,7 +18,7 @@ import java.util.UUID;
  * Hierarchy: group (tab) -> section (named block, own column count + widgets) -> tile or folder -> tile.
  */
 final class Store {
-    static final String ALL = "All Apps";
+    static final String DEFAULT_GROUP = "Home"; // only used when no tab exists (fresh install)
     static final int DEFAULT_COLS = 6;
 
     final List<String> groups = new ArrayList<>();
@@ -30,7 +31,12 @@ final class Store {
     int bgColor = 0xFF0E1217;
     String bgFile;
     int bgDim = 35;
+    int bgSeed;      // dominant colour of an image/video background (0 = unknown), feeds the Auto theme
+    int bgLuma;      // its average brightness 0-100
     int tileRadius = 10;
+    boolean hideHeader;   // collapse the clock/status header while scrolling down
+    int accent;      // 0 = default accent colour
+    int highlight;   // 0 = default tile/widget focus border colour
 
     private final SharedPreferences sp;
     private String lastRaw;
@@ -59,7 +65,12 @@ final class Store {
         bgColor = 0xFF0E1217;
         bgFile = null;
         bgDim = 35;
+        bgSeed = 0;
+        bgLuma = 0;
         tileRadius = 10;
+        accent = 0;
+        highlight = 0;
+        hideHeader = false;
         JSONObject legacyWidgets = null;
         if (raw != null) {
             try {
@@ -69,13 +80,21 @@ final class Store {
                 bgColor = o.optInt("bgColor", 0xFF0E1217);
                 bgFile = o.optString("bgFile", null);
                 bgDim = o.optInt("bgDim", 35);
+                bgSeed = o.optInt("bgSeed", 0);
+                bgLuma = o.optInt("bgLuma", 0);
                 tileRadius = o.optInt("radius", 10);
+                hideHeader = o.optBoolean("hideHdr");
+                accent = o.optInt("accent", 0);
+                highlight = o.optInt("hl", 0);
                 JSONArray g = o.optJSONArray("groups");
                 if (g != null) for (int i = 0; i < g.length(); i++) groups.add(g.getString(i));
                 JSONArray sa = o.optJSONArray("sections");
                 if (sa != null) for (int i = 0; i < sa.length(); i++) sections.add(readSection(sa.getJSONObject(i)));
                 JSONArray a = o.optJSONArray("items");
                 if (a != null) for (int i = 0; i < a.length(); i++) items.add(readItem(a.getJSONObject(i)));
+                if (!o.optBoolean("arrow", true)) { // older builds had one global switch
+                    for (Item i : items) if (i.type == Item.SHORTCUT) i.noArrow = true;
+                }
                 if (sa == null) legacyWidgets = o.optJSONObject("widgets"); // pre-sections format: widgets were per group
             } catch (JSONException ignored) {
             }
@@ -90,14 +109,15 @@ final class Store {
                 if (s != null && ids != null) for (int i = 0; i < ids.length(); i++) s.widgets.add(ids.optInt(i));
             }
         }
+        if (legacyWidgets != null) normalizeOrders();
         return true;
     }
 
     /** Repairs references (missing sections, bad folders...). Returns true if it changed anything. */
     boolean normalize() {
         boolean ch = false;
-        if (!groups.contains(ALL)) {
-            groups.add(0, ALL);
+        if (groups.isEmpty()) {
+            groups.add(DEFAULT_GROUP);
             ch = true;
         }
         for (Iterator<Section> it = sections.iterator(); it.hasNext(); ) {
@@ -116,8 +136,8 @@ final class Store {
             }
         }
         for (Item i : items) {
-            if (!groups.contains(i.group)) {
-                i.group = ALL;
+            if (i.group == null || !groups.contains(i.group)) { // new apps/shortcuts land in the first tab
+                i.group = groups.get(0);
                 ch = true;
             }
             Section s = section(i.section);
@@ -126,7 +146,7 @@ final class Store {
                 ch = true;
             }
         }
-        for (Item i : items) {
+        for (Item i : items) { // (second pass below fixes folders first)
             if (i.folder == null) continue;
             Item f = find(i.folder);
             if (f == null || f.type != Item.FOLDER || i.type == Item.FOLDER) {
@@ -138,10 +158,41 @@ final class Store {
                 ch = true;
             }
         }
+        if (normalizeOrders()) ch = true;
+        return ch;
+    }
+
+    /** Keeps every section's order list equal to its real top-level tiles + widgets. */
+    boolean normalizeOrders() {
+        boolean ch = false;
+        for (Section s : sections) {
+            java.util.Set<String> valid = new java.util.LinkedHashSet<>();
+            for (Item i : items) if (s.id.equals(i.section) && i.folder == null) valid.add(i.key);
+            for (int w : s.widgets) valid.add("w:" + w);
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            for (Iterator<String> it = s.order.iterator(); it.hasNext(); ) {
+                String t = it.next();
+                if (!valid.contains(t) || !seen.add(t)) {
+                    it.remove();
+                    ch = true;
+                }
+            }
+            List<String> missing = new ArrayList<>();
+            for (String t : valid) if (!seen.contains(t)) missing.add(t);
+            if (missing.isEmpty()) continue;
+            ch = true;
+            if (s.order.isEmpty()) { // first run on older data: widgets used to sit above the tiles
+                for (String t : missing) if (t.startsWith("w:")) s.order.add(t);
+                for (String t : missing) if (!t.startsWith("w:")) s.order.add(t);
+            } else {
+                s.order.addAll(missing);
+            }
+        }
         return ch;
     }
 
     void save() {
+        normalizeOrders();
         try {
             JSONObject o = new JSONObject();
             o.put("showHidden", showHidden);
@@ -149,7 +200,12 @@ final class Store {
             o.put("bgColor", bgColor);
             if (bgFile != null) o.put("bgFile", bgFile);
             o.put("bgDim", bgDim);
+            o.put("bgSeed", bgSeed);
+            o.put("bgLuma", bgLuma);
             o.put("radius", tileRadius);
+            o.put("hideHdr", hideHeader);
+            o.put("accent", accent);
+            o.put("hl", highlight);
             JSONArray g = new JSONArray();
             for (String s : groups) g.put(s);
             o.put("groups", g);
@@ -169,13 +225,42 @@ final class Store {
     private static Section readSection(JSONObject o) {
         Section s = new Section();
         s.id = o.optString("id");
-        s.group = o.optString("group", ALL);
+        s.group = o.optString("group", null);
         s.name = o.optString("name", "");
         s.cols = Math.max(1, o.optInt("cols", DEFAULT_COLS));
         s.showTitle = o.optBoolean("title", true);
         s.showLabels = o.optBoolean("labels", true);
         JSONArray w = o.optJSONArray("widgets");
         if (w != null) for (int i = 0; i < w.length(); i++) s.widgets.add(w.optInt(i));
+        JSONArray ord = o.optJSONArray("order");
+        if (ord != null) for (int i = 0; i < ord.length(); i++) s.order.add(ord.optString(i));
+        JSONObject wb = o.optJSONObject("wbg");
+        if (wb != null) {
+            Iterator<String> bit = wb.keys();
+            while (bit.hasNext()) {
+                String k = bit.next();
+                try {
+                    s.widgetBg.put(Integer.parseInt(k), wb.optInt(k));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        JSONObject ws = o.optJSONObject("wsize");
+        if (ws != null) {
+            Iterator<String> it = ws.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                JSONArray a = ws.optJSONArray(k);
+                if (a != null && (a.length() == 2 || a.length() == 3)) {
+                    int[] v = new int[a.length()];
+                    for (int n = 0; n < v.length; n++) v[n] = a.optInt(n);
+                    try {
+                        s.widgetSize.put(Integer.parseInt(k), v);
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+        }
         return s;
     }
 
@@ -190,6 +275,19 @@ final class Store {
         JSONArray w = new JSONArray();
         for (int id : s.widgets) w.put(id);
         o.put("widgets", w);
+        JSONObject ws = new JSONObject();
+        for (Map.Entry<Integer, int[]> e : s.widgetSize.entrySet()) {
+            JSONArray arr = new JSONArray();
+            for (int v : e.getValue()) arr.put(v);
+            ws.put(String.valueOf(e.getKey()), arr);
+        }
+        o.put("wsize", ws);
+        JSONArray ord = new JSONArray();
+        for (String t : s.order) ord.put(t);
+        o.put("order", ord);
+        JSONObject wb = new JSONObject();
+        for (Map.Entry<Integer, Integer> e : s.widgetBg.entrySet()) wb.put(String.valueOf(e.getKey()), (int) e.getValue());
+        o.put("wbg", wb);
         return o;
     }
 
@@ -203,11 +301,14 @@ final class Store {
         i.intentUri = o.optString("uri", null);
         i.label = o.optString("label", null);
         i.defaultLabel = o.optString("dlabel", null);
-        i.group = o.optString("group", ALL);
+        i.group = o.optString("group", null);
         i.section = o.optString("sec", null);
         i.folder = o.optString("folder", null);
         i.hidden = o.optBoolean("hidden");
+        i.noArrow = o.optBoolean("noarrow");
         i.iconMode = o.optInt("mode");
+        i.customIcon = o.optString("cicon", null);
+        i.customBanner = o.optBoolean("cbanner");
         i.bg = o.optInt("bg");
         return i;
     }
@@ -226,7 +327,10 @@ final class Store {
         if (i.section != null) o.put("sec", i.section);
         if (i.folder != null) o.put("folder", i.folder);
         o.put("hidden", i.hidden);
+        if (i.noArrow) o.put("noarrow", true);
         o.put("mode", i.iconMode);
+        if (i.customIcon != null) o.put("cicon", i.customIcon);
+        if (i.customBanner) o.put("cbanner", true);
         o.put("bg", i.bg);
         return o;
     }
@@ -239,15 +343,47 @@ final class Store {
         return null;
     }
 
-    /** Tiles of a section at one level: folder == null for the top level, or a folder's key for its contents. */
+    /** Tiles of a section at one level: folder == null for the top level (in layout order), or a folder's contents. */
     List<Item> itemsIn(Section s, String folderKey, boolean includeHidden) {
         List<Item> out = new ArrayList<>();
+        if (folderKey == null) {
+            java.util.Map<String, Item> byKey = new java.util.LinkedHashMap<>();
+            for (Item i : items) if (s.id.equals(i.section) && i.folder == null) byKey.put(i.key, i);
+            for (String t : s.order) {
+                Item i = byKey.remove(t);
+                if (i != null && (includeHidden || !i.hidden)) out.add(i);
+            }
+            for (Item i : byKey.values()) if (includeHidden || !i.hidden) out.add(i); // not ordered yet
+            return out;
+        }
         for (Item i : items) {
-            if (!s.id.equals(i.section)) continue;
-            boolean same = folderKey == null ? i.folder == null : folderKey.equals(i.folder);
-            if (same && (includeHidden || !i.hidden)) out.add(i);
+            if (s.id.equals(i.section) && folderKey.equals(i.folder) && (includeHidden || !i.hidden)) out.add(i);
         }
         return out;
+    }
+
+    /** Layout order of a section's visible tiles and widgets: item keys and "w:<id>" tokens. */
+    List<String> entries(Section s, boolean includeHidden) {
+        java.util.Map<String, Item> byKey = new java.util.HashMap<>();
+        for (Item i : items) if (s.id.equals(i.section) && i.folder == null) byKey.put(i.key, i);
+        List<String> out = new ArrayList<>();
+        for (String t : s.order) {
+            if (t.startsWith("w:")) {
+                out.add(t);
+            } else {
+                Item i = byKey.get(t);
+                if (i != null && (includeHidden || !i.hidden)) out.add(t);
+            }
+        }
+        return out;
+    }
+
+    /** Swaps two entries in a section's layout order. */
+    void swapEntries(Section s, String a, String b) {
+        int x = s.order.indexOf(a), y = s.order.indexOf(b);
+        if (x < 0 || y < 0) return;
+        s.order.set(x, b);
+        s.order.set(y, a);
     }
 
     List<Item> foldersIn(Section s) {
@@ -368,17 +504,17 @@ final class Store {
 
     boolean renameGroup(String old, String name) {
         name = name.trim();
-        if (old.equals(ALL) || name.isEmpty() || groups.contains(name)) return false;
+        if (name.isEmpty() || groups.contains(name) || !groups.contains(old)) return false;
         groups.set(groups.indexOf(old), name);
         for (Item i : items) if (old.equals(i.group)) i.group = name;
         for (Section s : sections) if (old.equals(s.group)) s.group = name;
         return true;
     }
 
-    /** Removes a group, moving its tiles to All Apps. Returns widget ids that were attached to it. */
+    /** Removes a tab (never the last one), moving its tiles to the first remaining tab. Returns its widget ids. */
     List<Integer> removeGroup(String g) {
         List<Integer> w = new ArrayList<>();
-        if (g.equals(ALL)) return w;
+        if (groups.size() <= 1 || !groups.contains(g)) return w;
         groups.remove(g);
         for (Iterator<Section> it = sections.iterator(); it.hasNext(); ) {
             Section s = it.next();
@@ -389,7 +525,7 @@ final class Store {
         }
         for (Item i : items) {
             if (g.equals(i.group)) {
-                i.group = ALL;
+                i.group = null;
                 i.section = null;
             }
         }
@@ -399,7 +535,7 @@ final class Store {
 
     void shiftGroup(String g, int delta) {
         int i = groups.indexOf(g), j = i + delta;
-        if (g.equals(ALL) || i < 0 || j < 1 || j >= groups.size()) return; // All Apps stays first
+        if (i < 0 || j < 0 || j >= groups.size()) return;
         groups.remove(i);
         groups.add(j, g);
     }

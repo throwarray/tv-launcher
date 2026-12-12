@@ -23,12 +23,13 @@ final class Flyout extends LinearLayout {
     private final LinearLayout list;
     private View returnFocus;
     private boolean open;
+    private long closedAt;
 
     Flyout(Context c, Host host) {
         super(c);
         this.host = host;
         setOrientation(VERTICAL);
-        setBackgroundColor(0xF2161C24);
+        setBackgroundColor(UI.MENU);
         int pad = UI.dp(c, 20);
         setPadding(pad, pad, pad, pad);
         setClickable(true);
@@ -53,7 +54,11 @@ final class Flyout extends LinearLayout {
         return open;
     }
 
-    void show(String t, List<String> names, final List<Runnable> acts) {
+    void show(String t, List<String> names, List<Runnable> acts) {
+        show(t, names, acts, null);
+    }
+
+    void show(String t, List<String> names, final List<Runnable> acts, List<android.graphics.drawable.Drawable> icons) {
         Context c = getContext();
         list.removeAllViews();
         for (int i = 0; i < names.size(); i++) {
@@ -69,6 +74,13 @@ final class Flyout extends LinearLayout {
             TextView row = UI.chip(c, names.get(i));
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setTextSize(15);
+            android.graphics.drawable.Drawable ic = icons == null ? null : icons.get(i);
+            if (ic != null) {
+                int sz = UI.dp(c, 32);
+                ic.setBounds(0, 0, sz, sz);
+                row.setCompoundDrawables(ic, null, null, null);
+                row.setCompoundDrawablePadding(UI.dp(c, 12));
+            }
             final Runnable a = acts.get(i);
             row.setOnClickListener(new OnClickListener() {
                 @Override public void onClick(View v) {
@@ -96,8 +108,12 @@ final class Flyout extends LinearLayout {
             returnFocus = f;
             open = true;
             setVisibility(VISIBLE);
-            setTranslationX(UI.dp(getContext(), 380));
-            animate().translationX(0).setDuration(140).start();
+            if (android.os.SystemClock.uptimeMillis() - closedAt < 400) {
+                setTranslationX(0); // reopened straight away (e.g. resizing): don't slide again
+            } else {
+                setTranslationX(UI.dp(getContext(), 380));
+                animate().translationX(0).setDuration(140).start();
+            }
         }
         scroll.scrollTo(0, 0);
         host.onFlyoutChanged();
@@ -111,6 +127,7 @@ final class Flyout extends LinearLayout {
     void dismiss() {
         if (!open) return;
         open = false;
+        closedAt = android.os.SystemClock.uptimeMillis();
         animate().cancel();
         setVisibility(GONE);
         host.onFlyoutChanged();

@@ -12,8 +12,12 @@ import android.widget.TextView;
 
 /** Small programmatic-view helpers (the whole UI is built in code, no layout XML). */
 final class UI {
-    static final int BG = 0xFF0E1217, CARD = 0xFF2A323D, FOCUS = 0xFF3D7BD9, SELECTED = 0xFF1F4E8C, PILL = 0xFF1B222B;
-    static final int TEXT = 0xFFFFFFFF, DIM = 0xFF8A94A0, GOOD = 0xFF7ED68B;
+    static final int DEFAULT_ACCENT = 0xFF3D7BD9;
+    static final int GOOD = 0xFF7ED68B;
+    // Palette: filled in by Theme.apply() from the background (Auto) and the user's accent/highlight overrides.
+    static int BG = 0xFF0E1217, CARD = 0xFF2A323D, PILL = 0xFF1B222B, MENU = 0xF2161C24;
+    static int TEXT = 0xFFFFFFFF, DIM = 0xFF8A94A0;
+    static int FOCUS = DEFAULT_ACCENT, SELECTED = 0xFF1F4E8C, HIGHLIGHT = 0xFFFFFFFF, ON_ACCENT = 0xFFFFFFFF;
 
     private UI() {}
 
@@ -33,7 +37,9 @@ final class UI {
     static TextView chip(Context c, String text) {
         TextView t = new TextView(c);
         t.setText(text);
-        t.setTextColor(TEXT);
+        t.setTextColor(new android.content.res.ColorStateList(
+                new int[][]{{android.R.attr.state_focused}, {android.R.attr.state_selected}, {}},
+                new int[]{ON_ACCENT, Theme.onColor(SELECTED), TEXT}));
         t.setTextSize(14);
         t.setSingleLine(true);
         t.setPadding(dp(c, 14), dp(c, 8), dp(c, 14), dp(c, 8));

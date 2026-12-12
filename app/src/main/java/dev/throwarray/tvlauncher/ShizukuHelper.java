@@ -150,6 +150,10 @@ final class ShizukuHelper {
         });
     }
 
+    static boolean safeClass(String c) {
+        return c != null && c.matches("[A-Za-z0-9._$]+");
+    }
+
     static boolean safePkg(String p) {
         return p != null && p.matches("[A-Za-z0-9._]+");
     }

@@ -21,7 +21,7 @@ public class PinShortcutActivity extends Activity {
                     if (si != null && req.accept()) {
                         Store st = new Store(this);
                         Apps.addShortcut(this, st, si);
-                        Toast.makeText(this, "Shortcut added to All Apps", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "Shortcut added to " + st.groups.get(0), Toast.LENGTH_SHORT).show();
                     }
                 }
             }

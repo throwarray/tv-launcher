@@ -70,7 +70,7 @@ final class Apps {
         return out;
     }
 
-    /** Adds new apps to All Apps, drops uninstalled ones. Returns true if anything changed. */
+    /** Adds new apps to the first tab, drops uninstalled ones. Returns true if anything changed. */
     static boolean sync(Context c, Store st) {
         PackageManager pm = c.getPackageManager();
         LinkedHashMap<String, ResolveInfo> found = scan(c);
@@ -105,7 +105,6 @@ final class Apps {
             n.pkg = ai.packageName;
             n.cls = ai.name;
             n.defaultLabel = e.getValue().loadLabel(pm).toString();
-            n.group = Store.ALL;
             added.add(n);
         }
         Collections.sort(added, new Comparator<Item>() {
@@ -125,7 +124,7 @@ final class Apps {
     // ---------------------------------------------------------------- icons
 
     static Res resolve(Context c, Item it) {
-        String ck = it.key + "|" + it.iconMode;
+        String ck = it.key + "|" + it.iconMode + "|" + it.customIcon;
         Res r = cache.get(ck);
         if (r == null) {
             r = load(c, it);
@@ -142,6 +141,15 @@ final class Apps {
     private static Res load(Context c, Item it) {
         PackageManager pm = c.getPackageManager();
         Res r = new Res();
+        if (it.customIcon != null) { // user-chosen image (disk, emoji/text, or another app's icon)
+            Bitmap bmp = BitmapFactory.decodeFile(new File(c.getFilesDir(), it.customIcon).getAbsolutePath());
+            if (bmp != null) {
+                r.d = new BitmapDrawable(c.getResources(), bmp);
+                r.banner = it.customBanner;
+                r.round = !it.customBanner && it.iconMode == Item.MODE_ROUND;
+                return r;
+            }
+        }
         try {
             if (it.type == Item.APP) {
                 ActivityInfo ai = pm.getActivityInfo(new ComponentName(it.pkg, it.cls), 0);
@@ -291,7 +299,65 @@ final class Apps {
         clearCache();
     }
 
+    static Drawable rawDrawable(Context c, Item app, boolean banner) {
+        try {
+            PackageManager pm = c.getPackageManager();
+            ActivityInfo ai = pm.getActivityInfo(new ComponentName(app.pkg, app.cls), 0);
+            return banner ? ai.loadBanner(pm) : ai.loadIcon(pm);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    static Bitmap toBitmap(Drawable d, int w, int h) {
+        Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(b);
+        d.setBounds(0, 0, w, h);
+        d.draw(cv);
+        return b;
+    }
+
+    /** Renders an emoji / short text centred on a transparent square. */
+    static Bitmap textBitmap(String text) {
+        int s = 256;
+        Bitmap b = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(b);
+        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        p.setTextAlign(android.graphics.Paint.Align.CENTER);
+        p.setColor(0xFFFFFFFF);
+        p.setTextSize(200);
+        float w = p.measureText(text);
+        if (w > 236) p.setTextSize(200 * 236 / w);
+        android.graphics.Paint.FontMetrics fm = p.getFontMetrics();
+        cv.drawText(text, s / 2f, s / 2f - (fm.ascent + fm.descent) / 2f, p);
+        return b;
+    }
+
+    /** Saves a custom tile image, returning its file name (or null on failure). */
+    static String writeCustomIcon(Context c, Item it, Bitmap bmp) {
+        File f = new File(c.getFilesDir(), "ci_" + it.key.replaceAll("[^A-Za-z0-9]", "_") + "_" + System.currentTimeMillis() + ".png");
+        try {
+            FileOutputStream o = new FileOutputStream(f);
+            try {
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, o);
+            } finally {
+                o.close();
+            }
+            return f.getName();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    static void deleteCustomIcon(Context c, Item it) {
+        if (it.customIcon != null) new File(c.getFilesDir(), it.customIcon).delete();
+        it.customIcon = null;
+        it.customBanner = false;
+        clearCache();
+    }
+
     static void deleteShortcut(Context c, Store st, Item it) {
+        deleteCustomIcon(c, it);
         st.items.remove(it);
         iconFile(c, it).delete();
         st.save();

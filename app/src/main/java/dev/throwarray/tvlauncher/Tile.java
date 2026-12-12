@@ -26,7 +26,7 @@ final class Tile extends LinearLayout {
     private final boolean moving;
 
     Tile(Context c, Item it, int cardW, int cardH, Apps.Res res, List<Drawable> folderPreview, int badgeCount, boolean moving,
-         int radiusPx, boolean showLabel) {
+         int radiusPx, boolean showLabel, boolean showArrow) {
         super(c);
         this.item = it;
         this.moving = moving;
@@ -102,6 +102,18 @@ final class Tile extends LinearLayout {
         card.addView(badge, bp);
         setBadge(badgeCount);
 
+        if (showArrow) { // shortcut indicator, bottom-left
+            ImageView arrow = new ImageView(c);
+            arrow.setImageResource(R.drawable.ic_shortcut_arrow);
+            arrow.setColorFilter(UI.TEXT, android.graphics.PorterDuff.Mode.SRC_IN);
+            int ap = UI.dp(c, 3);
+            arrow.setPadding(ap, ap, ap, ap);
+            arrow.setBackground(UI.rect(0xCC000000, UI.dp(c, 9), 0, 0));
+            FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(UI.dp(c, 18), UI.dp(c, 18), Gravity.BOTTOM | Gravity.START);
+            alp.setMargins(UI.dp(c, 4), 0, 0, UI.dp(c, 4));
+            card.addView(arrow, alp);
+        }
+
         TextView label = new TextView(c);
         label.setText(it.displayLabel());
         label.setTextColor(UI.TEXT);
@@ -129,7 +141,7 @@ final class Tile extends LinearLayout {
     @Override
     protected void onFocusChanged(boolean gained, int direction, Rect previouslyFocused) {
         super.onFocusChanged(gained, direction, previouslyFocused);
-        border.setStroke(UI.dp(getContext(), 3), gained ? 0xFFFFFFFF : (moving ? 0xFFFFA000 : 0));
+        border.setStroke(UI.dp(getContext(), 3), gained ? UI.HIGHLIGHT : (moving ? 0xFFFFA000 : 0));
         float s = gained ? 1.08f : 1f;
         animate().scaleX(s).scaleY(s).setDuration(120).start();
         if (gained) bringToFront();

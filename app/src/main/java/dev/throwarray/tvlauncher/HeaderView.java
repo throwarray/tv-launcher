@@ -23,7 +23,6 @@ import android.widget.TextView;
 
 /** Top bar: clock + date, network / VPN / Bluetooth icons, notification bell with count, settings, menu. */
 final class HeaderView extends LinearLayout {
-    private static final int WHITE_ON = 0xFFE0E6EE;
 
     private final ImageView netI, vpnI, btI;
     private final FrameLayout notifBtn, settingsBtn, menuBtn;
@@ -62,8 +61,8 @@ final class HeaderView extends LinearLayout {
         time.setTextColor(UI.TEXT);
         time.setTextSize(34);
         TextClock date = new TextClock(c);
-        date.setFormat12Hour("EEEE, MMM d");
-        date.setFormat24Hour("EEEE, MMM d");
+        date.setFormat12Hour("EEEE, MMMM d");
+        date.setFormat24Hour("EEEE, MMMM d");
         date.setTextColor(UI.DIM);
         date.setTextSize(14);
         left.addView(time);
@@ -215,7 +214,7 @@ final class HeaderView extends LinearLayout {
                 } catch (Exception ignored) {
                 }
             }
-            tint(btI, conn ? UI.GOOD : WHITE_ON); // green = device connected, white = on, grey = off
+            tint(btI, conn ? UI.GOOD : UI.TEXT); // green = device connected, white = on, grey = off
             btI.setContentDescription(conn ? "Bluetooth connected" : "Bluetooth on");
         } catch (SecurityException e) {
             tint(btI, UI.DIM);

@@ -5,6 +5,7 @@ import android.app.Dialog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.graphics.Color;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.StateListDrawable;
 import android.text.InputType;
 import android.view.Gravity;
@@ -39,6 +40,7 @@ final class Dialogs {
         private final String title;
         private final List<String> names = new ArrayList<>();
         private final List<Runnable> acts = new ArrayList<>();
+        private final List<Drawable> icons = new ArrayList<>();
 
         Menu(Context c, String title) {
             this.c = c;
@@ -46,8 +48,14 @@ final class Dialogs {
         }
 
         Menu add(String name, Runnable r) {
+            return addIcon(name, null, r);
+        }
+
+        /** Row with a small icon on the left (flyout only). */
+        Menu addIcon(String name, Drawable icon, Runnable r) {
             names.add(name);
             acts.add(r);
+            icons.add(icon);
             return this;
         }
 
@@ -56,6 +64,7 @@ final class Dialogs {
             if (!acts.isEmpty() && acts.get(acts.size() - 1) != null) {
                 names.add("");
                 acts.add(null);
+                icons.add(null);
             }
             return this;
         }
@@ -64,9 +73,10 @@ final class Dialogs {
             while (!acts.isEmpty() && acts.get(acts.size() - 1) == null) {
                 acts.remove(acts.size() - 1);
                 names.remove(names.size() - 1);
+                icons.remove(icons.size() - 1);
             }
             if (c instanceof Flyout.Host) {
-                ((Flyout.Host) c).flyout().show(title, names, acts);
+                ((Flyout.Host) c).flyout().show(title, names, acts, icons);
                 return;
             }
             final List<String> dn = new ArrayList<>();

@@ -13,11 +13,14 @@ final class Item {
     String intentUri;      // legacy shortcut intent
     String label;          // user rename (null = default)
     String defaultLabel;
-    String group = Store.ALL;
+    String group;          // tab name; null = the first tab (assigned by Store.normalize)
     String section;        // Section id inside the group
     String folder;         // key of the containing folder item, or null
     boolean hidden;
+    boolean noArrow;       // shortcut tiles: hide the shortcut arrow overlay
     int iconMode = MODE_AUTO;
+    String customIcon;     // file in app storage replacing the app's own icon
+    boolean customBanner;  // custom image is a 16:9 banner (fills the tile) rather than an icon
     int bg;                // 0 = default tile colour
 
     String displayLabel() {
