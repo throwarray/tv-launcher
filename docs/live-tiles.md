@@ -6,7 +6,7 @@ tile: the app sends it `RemoteViews`, the same parcelable widgets use.
 
 If you can write a widget's `RemoteViews`, you can write a live tile.
 
-![Preview](screenshots/preview2.png)
+![Preview](../screenshots/preview2.png)
 
 ## 1. Declare a tile (provider app)
 
