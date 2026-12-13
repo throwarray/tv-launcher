@@ -1,5 +1,5 @@
 # TV Launcher
 
-A tiny vibe coded shizuku powered TV launcher with widget and shortcut support.
+A tiny vibe coded TV launcher with widget and shortcut support.
 
-![Preview](screenshots/preview.png)
+![Preview](screenshots/preview1.png)
