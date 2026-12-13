@@ -12,6 +12,7 @@
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
 
     <application
+        android:name=".LauncherApp"
         android:allowBackup="false"
         android:banner="@drawable/banner"
         android:icon="@drawable/ic_launcher"
@@ -54,6 +55,13 @@
         <receiver android:name=".InstallShortcutReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="com.android.launcher.action.INSTALL_SHORTCUT" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Live tiles: pushes arrive through a PendingIntent we hand out; re-attach requests need the filter -->
+        <receiver android:name=".TileReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="dev.throwarray.tvlauncher.action.TILE_REQUEST_ATTACH" />
             </intent-filter>
         </receiver>
 

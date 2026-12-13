@@ -23,7 +23,7 @@ final class WidgetHostView extends AppWidgetHostView {
         makeActionable(this, true);
     }
 
-    private static void makeActionable(View v, boolean root) {
+    static void makeActionable(View v, boolean root) {
         if (!root && v.isClickable() && !v.isFocusable()) {
             v.setFocusable(true);
             if (Build.VERSION.SDK_INT >= 23 && v.getForeground() == null) {

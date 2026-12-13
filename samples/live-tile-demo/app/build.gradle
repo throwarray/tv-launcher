@@ -1,0 +1,43 @@
+plugins {
+    id 'com.android.application'
+}
+
+def debugKeystore = file("${System.getProperty('user.home')}/.android/debug.keystore")
+
+android {
+    namespace = 'dev.throwarray.livetiledemo'
+    compileSdk = 34
+
+    defaultConfig {
+        applicationId = 'dev.throwarray.livetiledemo'
+        minSdk = 21
+        targetSdk = 30
+        versionCode = 1
+        versionName = '1.0'
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
+    }
+
+    signingConfigs {
+        create('debugRelease') {
+            storeFile = debugKeystore
+            storePassword = 'android'
+            keyAlias = 'androiddebugkey'
+            keyPassword = 'android'
+        }
+    }
+
+    buildTypes {
+        release {
+            if (debugKeystore.exists()) signingConfig = signingConfigs.getByName('debugRelease')
+        }
+    }
+
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
+}

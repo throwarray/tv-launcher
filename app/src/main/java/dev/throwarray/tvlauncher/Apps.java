@@ -261,14 +261,21 @@ final class Apps {
 
     /** Adds a LauncherApps shortcut as a tile (idempotent). Needs the default-home role to read its icon. */
     static boolean addShortcut(Context c, Store st, ShortcutInfo si) {
+        return addShortcut(c, st, si, null);
+    }
+
+    static boolean addShortcut(Context c, Store st, ShortcutInfo si, Section into) {
         if (Build.VERSION.SDK_INT < 25) return false;
         String key = "sc:" + si.getPackage() + "/" + si.getId();
         if (st.find(key) != null) return false;
+        if (into == null) into = st.landingSection();
         Item n = new Item();
         n.type = Item.SHORTCUT;
         n.key = key;
         n.pkg = si.getPackage();
         n.shortcutId = si.getId();
+        n.group = into.group;
+        n.section = into.id;
         CharSequence l = si.getShortLabel();
         n.defaultLabel = l != null ? l.toString() : si.getId();
         st.items.add(n);
@@ -283,20 +290,53 @@ final class Apps {
         return true;
     }
 
-    /** Adds a legacy intent-based shortcut as a tile. */
-    static void addLegacyShortcut(Context c, Store st, Intent target, String name, Drawable icon) {
+    /** Adds a legacy intent-based shortcut as a tile (into = null: the tab you were last on). */
+    static boolean addLegacyShortcut(Context c, Store st, Intent target, String name, Drawable icon) {
+        return addLegacyShortcut(c, st, target, name, icon, null);
+    }
+
+    static boolean addLegacyShortcut(Context c, Store st, Intent target, String name, Drawable icon, Section into) {
+        String uri = target.toUri(0);
+        for (Item i : st.items) if (i.type == Item.SHORTCUT && uri.equals(i.intentUri)) return false; // already there
+        if (into == null) into = st.landingSection();
         Item n = new Item();
         n.type = Item.SHORTCUT;
         n.key = "sc:" + java.util.UUID.randomUUID();
-        n.intentUri = target.toUri(0);
+        n.intentUri = uri;
         n.defaultLabel = name != null ? name : "Shortcut";
         if (target.getComponent() != null) n.pkg = target.getComponent().getPackageName();
         else n.pkg = target.getPackage();
+        n.group = into.group;
+        n.section = into.id;
         saveIcon(c, n, icon);
         st.items.add(n);
         st.normalize();
         st.save();
         clearCache();
+        return true;
+    }
+
+    /** Builds a tile from a legacy INSTALL_SHORTCUT broadcast or an ACTION_CREATE_SHORTCUT result. */
+    static boolean addFromShortcutIntent(Context c, Store st, Intent i, Section into) {
+        Intent target = i.getParcelableExtra(Intent.EXTRA_SHORTCUT_INTENT);
+        if (target == null) return false;
+        String name = i.getStringExtra(Intent.EXTRA_SHORTCUT_NAME);
+        Drawable icon = null;
+        android.os.Parcelable p = i.getParcelableExtra(Intent.EXTRA_SHORTCUT_ICON);
+        if (p instanceof Bitmap) {
+            icon = new BitmapDrawable(c.getResources(), (Bitmap) p);
+        } else {
+            android.os.Parcelable rp = i.getParcelableExtra(Intent.EXTRA_SHORTCUT_ICON_RESOURCE);
+            if (rp instanceof Intent.ShortcutIconResource) {
+                Intent.ShortcutIconResource r = (Intent.ShortcutIconResource) rp;
+                try {
+                    Resources res = c.getPackageManager().getResourcesForApplication(r.packageName);
+                    icon = res.getDrawable(res.getIdentifier(r.resourceName, null, null), null);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return addLegacyShortcut(c, st, target, name, icon, into);
     }
 
     static Drawable rawDrawable(Context c, Item app, boolean banner) {

@@ -8,6 +8,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -25,6 +26,9 @@ final class Store {
     final List<Section> sections = new ArrayList<>();
     final List<Item> items = new ArrayList<>();
     boolean showHidden;
+    final Map<Integer, String> liveTiles = new HashMap<>(); // negative id -> "pkg/cls" of a live-tile receiver
+    int tileSeq;                                            // last allocated live-tile id (counts down)
+    String activeGroup;        // the tab you were last on: new shortcuts land there
 
     // Launcher-wide look: background (0 default, 1 colour, 2 image, 3 video) and tile corner radius (dp)
     int bgType;
@@ -61,6 +65,9 @@ final class Store {
         sections.clear();
         items.clear();
         showHidden = false;
+        activeGroup = null;
+        liveTiles.clear();
+        tileSeq = 0;
         bgType = 0;
         bgColor = 0xFF0E1217;
         bgFile = null;
@@ -76,6 +83,19 @@ final class Store {
             try {
                 JSONObject o = new JSONObject(raw);
                 showHidden = o.optBoolean("showHidden");
+                activeGroup = o.optString("active", null);
+                tileSeq = o.optInt("tseq", 0);
+                JSONObject lt = o.optJSONObject("ltiles");
+                if (lt != null) {
+                    Iterator<String> lit = lt.keys();
+                    while (lit.hasNext()) {
+                        String k = lit.next();
+                        try {
+                            liveTiles.put(Integer.parseInt(k), lt.getString(k));
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                }
                 bgType = o.optInt("bgType", 0);
                 bgColor = o.optInt("bgColor", 0xFF0E1217);
                 bgFile = o.optString("bgFile", null);
@@ -196,6 +216,11 @@ final class Store {
         try {
             JSONObject o = new JSONObject();
             o.put("showHidden", showHidden);
+            if (activeGroup != null) o.put("active", activeGroup);
+            o.put("tseq", tileSeq);
+            JSONObject lt = new JSONObject();
+            for (Map.Entry<Integer, String> e : liveTiles.entrySet()) lt.put(String.valueOf(e.getKey()), e.getValue());
+            o.put("ltiles", lt);
             o.put("bgType", bgType);
             o.put("bgColor", bgColor);
             if (bgFile != null) o.put("bgFile", bgFile);
@@ -234,6 +259,17 @@ final class Store {
         if (w != null) for (int i = 0; i < w.length(); i++) s.widgets.add(w.optInt(i));
         JSONArray ord = o.optJSONArray("order");
         if (ord != null) for (int i = 0; i < ord.length(); i++) s.order.add(ord.optString(i));
+        JSONObject wsc = o.optJSONObject("wscale");
+        if (wsc != null) {
+            Iterator<String> sit = wsc.keys();
+            while (sit.hasNext()) {
+                String k = sit.next();
+                try {
+                    s.widgetScale.put(Integer.parseInt(k), wsc.optInt(k));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
         JSONObject wb = o.optJSONObject("wbg");
         if (wb != null) {
             Iterator<String> bit = wb.keys();
@@ -285,6 +321,9 @@ final class Store {
         JSONArray ord = new JSONArray();
         for (String t : s.order) ord.put(t);
         o.put("order", ord);
+        JSONObject wsc = new JSONObject();
+        for (Map.Entry<Integer, Integer> e : s.widgetScale.entrySet()) wsc.put(String.valueOf(e.getKey()), (int) e.getValue());
+        o.put("wscale", wsc);
         JSONObject wb = new JSONObject();
         for (Map.Entry<Integer, Integer> e : s.widgetBg.entrySet()) wb.put(String.valueOf(e.getKey()), (int) e.getValue());
         o.put("wbg", wb);
@@ -305,6 +344,8 @@ final class Store {
         i.section = o.optString("sec", null);
         i.folder = o.optString("folder", null);
         i.hidden = o.optBoolean("hidden");
+        i.noLabels = o.optBoolean("nolabels");
+        i.noTitle = o.optBoolean("notitle");
         i.noArrow = o.optBoolean("noarrow");
         i.iconMode = o.optInt("mode");
         i.customIcon = o.optString("cicon", null);
@@ -327,6 +368,8 @@ final class Store {
         if (i.section != null) o.put("sec", i.section);
         if (i.folder != null) o.put("folder", i.folder);
         o.put("hidden", i.hidden);
+        if (i.noLabels) o.put("nolabels", true);
+        if (i.noTitle) o.put("notitle", true);
         if (i.noArrow) o.put("noarrow", true);
         o.put("mode", i.iconMode);
         if (i.customIcon != null) o.put("cicon", i.customIcon);
@@ -493,6 +536,20 @@ final class Store {
     }
 
     // ------------------------------------------------------------------ groups
+
+    /** Allocates an id for a live tile (negative, so it never clashes with a system widget id). */
+    int newTileId() {
+        return --tileSeq;
+    }
+
+    /** Where new shortcuts go: the tab you were last on (or the first tab). */
+    String landingGroup() {
+        return activeGroup != null && groups.contains(activeGroup) ? activeGroup : groups.get(0);
+    }
+
+    Section landingSection() {
+        return firstSection(landingGroup());
+    }
 
     boolean addGroup(String name) {
         name = name.trim();

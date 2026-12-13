@@ -17,6 +17,8 @@ final class Item {
     String section;        // Section id inside the group
     String folder;         // key of the containing folder item, or null
     boolean hidden;
+    boolean noLabels;      // folders: hide app titles inside this folder
+    boolean noTitle;       // folders: hide the title bar when opened
     boolean noArrow;       // shortcut tiles: hide the shortcut arrow overlay
     int iconMode = MODE_AUTO;
     String customIcon;     // file in app storage replacing the app's own icon

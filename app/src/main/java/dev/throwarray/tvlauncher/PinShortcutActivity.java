@@ -16,12 +16,17 @@ public class PinShortcutActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 26) {
                 LauncherApps la = (LauncherApps) getSystemService(LAUNCHER_APPS_SERVICE);
                 LauncherApps.PinItemRequest req = la.getPinItemRequest(getIntent());
-                if (req != null && req.getRequestType() == LauncherApps.PinItemRequest.REQUEST_TYPE_SHORTCUT) {
+                if (req == null || req.getRequestType() != LauncherApps.PinItemRequest.REQUEST_TYPE_SHORTCUT) {
+                    Toast.makeText(this, "Shortcut request not recognised", Toast.LENGTH_LONG).show();
+                } else {
                     ShortcutInfo si = req.getShortcutInfo();
                     if (si != null && req.accept()) {
                         Store st = new Store(this);
-                        Apps.addShortcut(this, st, si);
-                        Toast.makeText(this, "Shortcut added to " + st.groups.get(0), Toast.LENGTH_SHORT).show();
+                        boolean added = Apps.addShortcut(this, st, si);
+                        Toast.makeText(this, added ? "Shortcut added to " + st.landingGroup() : "Shortcut already on Home",
+                                Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(this, "Android didn't accept the shortcut (is this the default home app?)", Toast.LENGTH_LONG).show();
                     }
                 }
             }
