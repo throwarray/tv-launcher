@@ -13,6 +13,7 @@ import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -25,8 +26,11 @@ import android.widget.TextView;
 final class HeaderView extends LinearLayout {
 
     private final ImageView netI, vpnI, btI;
+    private final FrameLayout netBtn, vpnBtn, btBtn;
     private final FrameLayout notifBtn, settingsBtn, menuBtn;
     private final TextView notifBadge;
+    private final FrameLayout recentsBtn;
+    private TextClock timeV, dateV;
     private final Handler main = new Handler(Looper.getMainLooper());
     private ConnectivityManager cm;
     private boolean started;
@@ -56,11 +60,13 @@ final class HeaderView extends LinearLayout {
         LinearLayout left = new LinearLayout(c);
         left.setOrientation(VERTICAL);
         TextClock time = new TextClock(c);
+        timeV = time;
         time.setFormat12Hour("h:mm a");
         time.setFormat24Hour("HH:mm");
         time.setTextColor(UI.TEXT);
         time.setTextSize(34);
         TextClock date = new TextClock(c);
+        dateV = date;
         date.setFormat12Hour("EEEE, MMMM d");
         date.setFormat24Hour("EEEE, MMMM d");
         date.setTextColor(UI.DIM);
@@ -69,9 +75,19 @@ final class HeaderView extends LinearLayout {
         left.addView(date);
         addView(left, new LayoutParams(0, -2, 1f));
 
-        netI = status(c, R.drawable.ic_wifi, "Network");
-        vpnI = status(c, R.drawable.ic_vpn, "VPN");
-        btI = status(c, R.drawable.ic_bluetooth, "Bluetooth");
+        netBtn = UI.iconButton(c, R.drawable.ic_wifi, "Network");
+        vpnBtn = UI.iconButton(c, R.drawable.ic_vpn, "VPN");
+        btBtn = UI.iconButton(c, R.drawable.ic_bluetooth, "Bluetooth");
+        netI = (ImageView) netBtn.getChildAt(0);
+        vpnI = (ImageView) vpnBtn.getChildAt(0);
+        btI = (ImageView) btBtn.getChildAt(0);
+        netI.setColorFilter(UI.DIM, PorterDuff.Mode.SRC_IN);
+        vpnI.setColorFilter(UI.DIM, PorterDuff.Mode.SRC_IN);
+        btI.setColorFilter(UI.DIM, PorterDuff.Mode.SRC_IN);
+        netBtn.setOnClickListener(settings(Settings.ACTION_WIFI_SETTINGS, Settings.ACTION_WIRELESS_SETTINGS));
+        vpnBtn.setOnClickListener(settings(Settings.ACTION_VPN_SETTINGS, Settings.ACTION_WIRELESS_SETTINGS));
+        btBtn.setOnClickListener(settings(Settings.ACTION_BLUETOOTH_SETTINGS));
+        recentsBtn = UI.iconButton(c, R.drawable.ic_recents, "Recent apps");
         notifBtn = UI.iconButton(c, R.drawable.ic_notifications, "Notifications");
         settingsBtn = UI.iconButton(c, R.drawable.ic_settings, "Settings");
         menuBtn = UI.iconButton(c, R.drawable.ic_menu, "Launcher menu");
@@ -86,9 +102,7 @@ final class HeaderView extends LinearLayout {
         notifBtn.addView(notifBadge, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END));
 
         int gap = UI.dp(c, 8), size = UI.dp(c, 44);
-        View[] statuses = {netI, vpnI, btI};
-        for (View v : statuses) addView(v, new LayoutParams(UI.dp(c, 36), UI.dp(c, 36)));
-        View[] buttons = {notifBtn, settingsBtn, menuBtn};
+        View[] buttons = {netBtn, vpnBtn, btBtn, recentsBtn, notifBtn, settingsBtn};
         for (View v : buttons) {
             LayoutParams lp = new LayoutParams(size, size);
             lp.leftMargin = gap;
@@ -107,10 +121,76 @@ final class HeaderView extends LinearLayout {
         return v;
     }
 
+    /** Opens the first system screen in the list that exists on this device (falls back to Settings). */
+    private OnClickListener settings(final String... actions) {
+        return new OnClickListener() {
+            @Override public void onClick(View v) {
+                Context c = getContext();
+                for (String a : actions) {
+                    try {
+                        launch(c, new Intent(a)); // same task, so Back returns to the launcher
+                        return;
+                    } catch (Exception ignored) {
+                    }
+                }
+                try {
+                    launch(c, new Intent(Settings.ACTION_SETTINGS));
+                } catch (Exception ignored) {
+                }
+            }
+        };
+    }
+
     void setActions(final Runnable notif, final Runnable settings, final Runnable menu) {
         notifBtn.setOnClickListener(new OnClickListener() { @Override public void onClick(View v) { notif.run(); } });
         settingsBtn.setOnClickListener(new OnClickListener() { @Override public void onClick(View v) { settings.run(); } });
         menuBtn.setOnClickListener(new OnClickListener() { @Override public void onClick(View v) { menu.run(); } });
+    }
+
+    /** Long-press on the gear opens the launcher's own settings. */
+    void setSettingsLongAction(final Runnable r) {
+        settingsBtn.setOnLongClickListener(new OnLongClickListener() {
+            @Override public boolean onLongClick(View v) { r.run(); return true; }
+        });
+    }
+
+    void setRecentsAction(final Runnable r) {
+        recentsBtn.setOnClickListener(new OnClickListener() { @Override public void onClick(View v) { r.run(); } });
+    }
+
+    /** Opens a system screen as a result of the launcher, so it stays on our back stack. */
+    static void launch(Context c, Intent i) {
+        if (c instanceof android.app.Activity) ((android.app.Activity) c).startActivityForResult(i, 0);
+        else c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    /** Opens the device's own settings screen: a known preferred screen first, then the generic Settings. */
+    static void openSettings(Context c) {
+        String[][] preferred = {{"com.amazon.tv.launcher", "com.amazon.tv.launcher.ui.MainSettingsActivity"}};
+        for (String[] p : preferred) {
+            try {
+                launch(c, new Intent().setComponent(new android.content.ComponentName(p[0], p[1])));
+                return;
+            } catch (Exception ignored) {
+            }
+        }
+        try {
+            launch(c, new Intent(Settings.ACTION_SETTINGS));
+        } catch (Exception ignored) {
+        }
+    }
+
+    void setStatusVisible(boolean visible) {
+        int v = visible ? VISIBLE : GONE;
+        netBtn.setVisibility(v);
+        vpnBtn.setVisibility(v);
+        btBtn.setVisibility(v);
+    }
+
+    void setClockVisible(boolean visible) {
+        int v = visible ? VISIBLE : GONE;
+        timeV.setVisibility(v);
+        dateV.setVisibility(v);
     }
 
     View notifButton() {

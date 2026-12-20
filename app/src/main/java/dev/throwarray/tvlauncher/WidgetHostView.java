@@ -24,8 +24,8 @@ final class WidgetHostView extends AppWidgetHostView {
     }
 
     static void makeActionable(View v, boolean root) {
-        if (!root && v.isClickable() && !v.isFocusable()) {
-            v.setFocusable(true);
+        if (!root && v.isClickable()) {
+            if (!v.isFocusable()) v.setFocusable(true);
             if (Build.VERSION.SDK_INT >= 23 && v.getForeground() == null) {
                 Context c = v.getContext();
                 StateListDrawable ring = new StateListDrawable();

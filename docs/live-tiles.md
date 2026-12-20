@@ -1,12 +1,12 @@
 # Live tiles (contract, spec 1)
 
+![Preview](screenshots/preview2.png)
+
 A way for an app to put **live content and working buttons** on this launcher's Home screen without the system widget
 service. It works on devices where binding widgets is blocked or missing, because the launcher itself draws the
 tile: the app sends it `RemoteViews`, the same parcelable widgets use.
 
 If you can write a widget's `RemoteViews`, you can write a live tile.
-
-![Preview](../screenshots/preview2.png)
 
 ## 1. Declare a tile (provider app)
 

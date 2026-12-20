@@ -33,6 +33,12 @@ final class Theme {
         }
         if (seed != 0) derive(seed, luma);
 
+        if (st.cardColor != 0) UI.CARD = st.cardColor | 0xFF000000; // manual colours win over the derived palette
+        if (st.menuColor != 0) UI.MENU = 0xF2000000 | (st.menuColor & 0xFFFFFF);
+        if (st.textColor != 0) {
+            UI.TEXT = st.textColor | 0xFF000000;
+            UI.DIM = mix(UI.TEXT, lumaPct(UI.TEXT) > 50 ? 0xFF000000 : 0xFFFFFFFF, 0.45f);
+        }
         if (st.accent != 0) { // manual accent wins over the derived one
             UI.FOCUS = st.accent | 0xFF000000;
             UI.SELECTED = scale(UI.FOCUS, 0.55f);

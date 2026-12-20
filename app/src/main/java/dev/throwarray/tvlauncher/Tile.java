@@ -42,7 +42,7 @@ final class Tile extends LinearLayout {
 
         card = new FrameLayout(c);
         card.setBackground(UI.rect(it.bg != 0 ? it.bg : (it.type == Item.FOLDER ? 0xFF3A4660 : UI.CARD), radiusPx, 0, 0));
-        border = UI.rect(0, radiusPx, UI.dp(c, 3), moving ? 0xFFFFA000 : 0);
+        border = UI.rect(0, radiusPx, UI.dp(c, 3), moving ? UI.HIGHLIGHT : 0);
         card.setForeground(border);
         addView(card, new LayoutParams(cardW, cardH));
 
@@ -141,7 +141,7 @@ final class Tile extends LinearLayout {
     @Override
     protected void onFocusChanged(boolean gained, int direction, Rect previouslyFocused) {
         super.onFocusChanged(gained, direction, previouslyFocused);
-        border.setStroke(UI.dp(getContext(), 3), gained ? UI.HIGHLIGHT : (moving ? 0xFFFFA000 : 0));
+        border.setStroke(UI.dp(getContext(), 3), gained ? UI.HIGHLIGHT : (moving ? UI.HIGHLIGHT : 0));
         float s = gained ? 1.08f : 1f;
         animate().scaleX(s).scaleY(s).setDuration(120).start();
         if (gained) bringToFront();

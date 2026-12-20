@@ -3,7 +3,6 @@
     android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#CC14202E"
     android:gravity="center"
     android:orientation="vertical"
     android:padding="8dp">
@@ -15,7 +14,7 @@
         android:format12Hour="h:mm:ss a"
         android:format24Hour="HH:mm:ss"
         android:textColor="#FFFFFF"
-        android:textSize="34sp" />
+        android:textSize="31sp" />
 
     <TextClock
         android:id="@+id/date"
@@ -24,5 +23,5 @@
         android:format12Hour="EEEE, MMMM d"
         android:format24Hour="EEEE, MMMM d"
         android:textColor="#9AA3AE"
-        android:textSize="14sp" />
+        android:textSize="13sp" />
 </LinearLayout>

@@ -28,6 +28,8 @@ final class Store {
     boolean showHidden;
     final Map<Integer, String> liveTiles = new HashMap<>(); // negative id -> "pkg/cls" of a live-tile receiver
     int tileSeq;                                            // last allocated live-tile id (counts down)
+    boolean showClock = true;   // time/date in the header
+    boolean showStatus = true;  // network / VPN / Bluetooth icons in the header
     String activeGroup;        // the tab you were last on: new shortcuts land there
 
     // Launcher-wide look: background (0 default, 1 colour, 2 image, 3 video) and tile corner radius (dp)
@@ -39,6 +41,9 @@ final class Store {
     int bgLuma;      // its average brightness 0-100
     int tileRadius = 10;
     boolean hideHeader;   // collapse the clock/status header while scrolling down
+    int menuColor;   // 0 = Auto (derived from the background)
+    int textColor;   // 0 = Auto
+    int cardColor;   // default tile colour, 0 = Auto
     int accent;      // 0 = default accent colour
     int highlight;   // 0 = default tile/widget focus border colour
 
@@ -66,6 +71,8 @@ final class Store {
         items.clear();
         showHidden = false;
         activeGroup = null;
+        showClock = true;
+        showStatus = true;
         liveTiles.clear();
         tileSeq = 0;
         bgType = 0;
@@ -77,6 +84,9 @@ final class Store {
         tileRadius = 10;
         accent = 0;
         highlight = 0;
+        menuColor = 0;
+        textColor = 0;
+        cardColor = 0;
         hideHeader = false;
         JSONObject legacyWidgets = null;
         if (raw != null) {
@@ -84,6 +94,8 @@ final class Store {
                 JSONObject o = new JSONObject(raw);
                 showHidden = o.optBoolean("showHidden");
                 activeGroup = o.optString("active", null);
+                showClock = o.optBoolean("clock", true);
+                showStatus = o.optBoolean("status", true);
                 tileSeq = o.optInt("tseq", 0);
                 JSONObject lt = o.optJSONObject("ltiles");
                 if (lt != null) {
@@ -104,6 +116,9 @@ final class Store {
                 bgLuma = o.optInt("bgLuma", 0);
                 tileRadius = o.optInt("radius", 10);
                 hideHeader = o.optBoolean("hideHdr");
+                menuColor = o.optInt("cmenu", 0);
+                textColor = o.optInt("ctext", 0);
+                cardColor = o.optInt("ccard", 0);
                 accent = o.optInt("accent", 0);
                 highlight = o.optInt("hl", 0);
                 JSONArray g = o.optJSONArray("groups");
@@ -217,6 +232,8 @@ final class Store {
             JSONObject o = new JSONObject();
             o.put("showHidden", showHidden);
             if (activeGroup != null) o.put("active", activeGroup);
+            o.put("clock", showClock);
+            o.put("status", showStatus);
             o.put("tseq", tileSeq);
             JSONObject lt = new JSONObject();
             for (Map.Entry<Integer, String> e : liveTiles.entrySet()) lt.put(String.valueOf(e.getKey()), e.getValue());
@@ -229,6 +246,9 @@ final class Store {
             o.put("bgLuma", bgLuma);
             o.put("radius", tileRadius);
             o.put("hideHdr", hideHeader);
+            o.put("cmenu", menuColor);
+            o.put("ctext", textColor);
+            o.put("ccard", cardColor);
             o.put("accent", accent);
             o.put("hl", highlight);
             JSONArray g = new JSONArray();

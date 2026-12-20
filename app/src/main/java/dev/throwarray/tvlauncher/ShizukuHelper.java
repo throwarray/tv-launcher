@@ -91,6 +91,15 @@ final class ShizukuHelper {
         }
     }
 
+    /** True while the Shizuku binder and permission are there but the user service hasn't connected yet. */
+    static boolean connecting() {
+        try {
+            return svc == null && Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     static boolean ready() {
         return svc != null;
     }

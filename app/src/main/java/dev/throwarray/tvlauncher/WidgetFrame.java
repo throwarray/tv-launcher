@@ -155,7 +155,7 @@ final class WidgetFrame extends FrameLayout {
     protected void dispatchDraw(Canvas canvas) {
         super.dispatchDraw(canvas);
         if (moving || hasFocus()) {
-            paint.setColor(moving ? 0xFFFFA000 : (controls ? UI.FOCUS : UI.HIGHLIGHT));
+            paint.setColor(moving ? UI.HIGHLIGHT : (controls ? UI.FOCUS : UI.HIGHLIGHT));
             float h = stroke / 2f;
             canvas.drawRoundRect(h, h, getWidth() - h, getHeight() - h, radiusPx, radiusPx, paint);
         }

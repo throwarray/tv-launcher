@@ -107,6 +107,7 @@ public class NotifService extends NotificationListenerService {
     }
 
     @Override public void onNotificationPosted(StatusBarNotification sbn) {
+        HeadsUp.onPosted(this, sbn);
         refresh();
     }
 

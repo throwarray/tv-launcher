@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">TV Launcher</string>
+    <string name="recents_service_label">TV Launcher recents</string>
+    <string name="recents_service_desc">Records which app is in front so the launcher can show recent apps, and opens the recents screen from the app-switch key. It never reads what is on screen.</string>
 </resources>
