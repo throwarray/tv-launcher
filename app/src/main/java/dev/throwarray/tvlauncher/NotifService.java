@@ -67,6 +67,15 @@ public class NotifService extends NotificationListenerService {
         recompute();
     }
 
+    static synchronized void markPackageRead(Context c, String pkg) {
+        loadRead(c);
+        for (StatusBarNotification s : active) {
+            if (pkg != null && pkg.equals(s.getPackageName()) && !s.isOngoing()) readIds.add(idOf(s));
+        }
+        persist(c);
+        recompute();
+    }
+
     /** Recounts badges/total from the active list (ongoing and read notifications aren't counted) and notifies. */
     static void recompute() {
         Map<String, Integer> m = new HashMap<>();

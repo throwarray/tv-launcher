@@ -22,6 +22,8 @@ final class Tile extends LinearLayout {
     final Item item;
     private final FrameLayout card;
     private final GradientDrawable border;
+    private ImageView icon;
+    private int baseIcon;
     private final TextView badge;
     private final boolean moving;
 
@@ -76,7 +78,7 @@ final class Tile extends LinearLayout {
             iv.setClipToOutline(true);
             card.addView(iv, new FrameLayout.LayoutParams(-1, -1));
         } else {
-            int s = cardH - 2 * UI.dp(c, 8);
+            int s = it.type == Item.BUILTIN ? UI.dp(c, 36) : cardH - 2 * UI.dp(c, 8);
             iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
             if (res.round) {
                 iv.setOutlineProvider(new ViewOutlineProvider() {
@@ -87,6 +89,8 @@ final class Tile extends LinearLayout {
                 iv.setClipToOutline(true);
             }
             card.addView(iv, new FrameLayout.LayoutParams(s, s, Gravity.CENTER));
+            icon = iv;
+            baseIcon = s;
         }
         }
 
@@ -127,6 +131,22 @@ final class Tile extends LinearLayout {
         if (!showLabel) label.setVisibility(GONE);
 
         if (it.hidden) setAlpha(0.45f);
+    }
+
+    /** Section / tile style: fill colour and corner radius. */
+    void restyle(int fill, int radiusPx) {
+        card.setBackground(UI.rect(fill, radiusPx, 0, 0));
+        border.setCornerRadius(radiusPx);
+    }
+
+    /** Icon size as a fraction of the default (0.25 to 2). */
+    void setIconScale(float f) {
+        if (icon == null) return;
+        int s = Math.round(baseIcon * f);
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) icon.getLayoutParams();
+        lp.width = s;
+        lp.height = s;
+        icon.setLayoutParams(lp);
     }
 
     void setBadge(int n) {

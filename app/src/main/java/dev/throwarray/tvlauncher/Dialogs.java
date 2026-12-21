@@ -42,6 +42,7 @@ final class Dialogs {
         private final List<Runnable> acts = new ArrayList<>();
         private final List<Drawable> icons = new ArrayList<>();
         private Runnable rebuild;
+        private final List<Boolean> closes = new ArrayList<>();
 
         Menu(Context c, String title) {
             this.c = c;
@@ -63,6 +64,14 @@ final class Dialogs {
             names.add(name);
             acts.add(r);
             icons.add(icon);
+            closes.add(false);
+            return this;
+        }
+
+        /** Row whose action finishes the job: using it closes the whole menu. */
+        Menu addClose(String name, Runnable r) {
+            addIcon(name, null, r);
+            closes.set(closes.size() - 1, true);
             return this;
         }
 
@@ -72,6 +81,7 @@ final class Dialogs {
                 names.add("");
                 acts.add(null);
                 icons.add(null);
+                closes.add(false);
             }
             return this;
         }
@@ -81,9 +91,10 @@ final class Dialogs {
                 acts.remove(acts.size() - 1);
                 names.remove(names.size() - 1);
                 icons.remove(icons.size() - 1);
+                closes.remove(closes.size() - 1);
             }
             if (c instanceof Flyout.Host) {
-                ((Flyout.Host) c).flyout().show(title, names, acts, icons, rebuild);
+                ((Flyout.Host) c).flyout().show(title, names, acts, icons, rebuild, closes);
                 return;
             }
             final List<String> dn = new ArrayList<>();
@@ -172,7 +183,7 @@ final class Dialogs {
             t.setGravity(Gravity.CENTER);
             t.setTextSize(11);
             t.setTextColor(col == 0 || col == TRANSPARENT_TILE || col == 0xFF000000 || col == 0xFF1E88E5 ? Color.WHITE : Color.BLACK);
-            t.setText(col == 0 ? "Auto" : col == TRANSPARENT_TILE ? "None" : "");
+            t.setText(col == 0 ? "Auto" : col == TRANSPARENT_TILE ? "Clear" : "");
             int fill = col == 0 ? UI.CARD : (col == TRANSPARENT_TILE ? 0xFF000000 : col);
             StateListDrawable sl = new StateListDrawable();
             sl.addState(new int[]{android.R.attr.state_focused}, UI.rect(fill, UI.dp(c, 8), UI.dp(c, 4), Color.WHITE));
@@ -247,13 +258,6 @@ final class Dialogs {
                 cb.on(0);
             }
         });
-        TextView none = UI.chip(c, "None");
-        none.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                f.dismiss();
-                cb.on(TRANSPARENT_TILE);
-            }
-        });
         TextView rnd = UI.chip(c, "Random");
         rnd.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -271,7 +275,7 @@ final class Dialogs {
                 hexInput(c, cb);
             }
         });
-        View[] chips = {apply, auto, none, rnd, hex};
+        View[] chips = {apply, auto, rnd, hex};
         for (View v : chips) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
             lp.rightMargin = UI.dp(c, 6);
@@ -287,7 +291,9 @@ final class Dialogs {
         pl.setTextColor(UI.DIM);
         pl.setTextSize(13);
         box.addView(pl);
-        int[] presets = java.util.Arrays.copyOfRange(PALETTE, 2, PALETTE.length);
+        int[] base = java.util.Arrays.copyOfRange(PALETTE, 2, PALETTE.length);
+        int[] presets = java.util.Arrays.copyOf(base, base.length + 1);
+        presets[base.length] = TRANSPARENT_TILE;
         GridLayout g = swatches(c, 5, presets, 40, new ColorCb() {
             @Override public void on(int color) {
                 Color.colorToHSV(color | 0xFF000000, hsv);
@@ -304,7 +310,13 @@ final class Dialogs {
             {"Games & sport", "🎮 🕹️ 👾 🎲 ♟️ 🧩 🏆 🎯 🃏 🎰 ⚽ 🏀 🏈 ⚾ 🎾 🏐 🏎️ 🥊 ⛳ 🎳"},
             {"Home & tech", "🏠 💡 🔌 📶 📱 💻 ⌨️ 🖥️ 🖨️ 📷 📹 🔋 🔧 ⚙️ 🛠️ 🔒 🔑 🌐 ☁️ 💾"},
             {"Fun & family", "😀 😎 🤖 👻 🦄 🚀 🌈 🔥 ⭐ ❤️ 👶 🐶 🐱 🧸 🎂 🎁 🎈 🎉 🎄 👨‍👩‍👧"},
-            {"Info & everyday", "📰 📚 🗞️ ☀️ 🌤️ 🌧️ 🌙 📅 ⏰ 🗺️ 🧭 🛒 💰 ✈️ 🚗 🍕 ☕ 🍔 🍺 🏋️"}
+            {"Info & everyday", "📰 📚 🗞️ ☀️ 🌤️ 🌧️ 🌙 📅 ⏰ 🗺️ 🧭 🛒 💰 ✈️ 🚗 🍕 ☕ 🍔 🍺 🏋️"},
+            {"Smileys", "😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 🙃 😉 😌 😍 🥰 😘 😗 😙 😚 😋 😛 😝 😜 🤪 🤨 🧐 🤓 😎 🤩 🥳 😏 😒 😞 😔 😟 😕 🙁 😣 😖 😫 😩 🥺 😢 😭 😤 😠 😡 🤬 🤯 😳 🥵 🥶 😱 😨 😰 😥 😓 🤗 🤔 🤭 🤫 🤥 😶 😐 😑 😬 🙄 😯 😦 😧 😮 😲 🥱 😴 🤤 😪 😵 🤐 🥴 🤢 🤮 🤧 😷 🤒 🤕"},
+            {"Animals & nature", "🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐔 🐧 🐦 🐤 🦆 🦅 🦉 🦇 🐺 🐗 🐴 🦄 🐝 🐛 🦋 🐌 🐞 🐜 🦂 🐢 🐍 🦎 🐙 🦑 🦀 🐠 🐟 🐬 🐳 🐋 🦈 🌵 🎄 🌲 🌳 🌴 🌱 🌿 ☘️ 🍀 🌺 🌻 🌹 🌷 🌼 🌸 💐 🍄 🌾 🌍 🌙 ⭐ ☀️ 🌈 ⚡ ❄️ 🔥 💧 🌊"},
+            {"Food & drink", "🍏 🍎 🍐 🍊 🍋 🍌 🍉 🍇 🍓 🍒 🍑 🥭 🍍 🥥 🥝 🍅 🥑 🥦 🥕 🌽 🌶️ 🥔 🍞 🥐 🥖 🧀 🥚 🍳 🥞 🥓 🍔 🍟 🍕 🌭 🥪 🌮 🌯 🥗 🍝 🍜 🍲 🍣 🍱 🍤 🍙 🍚 🍦 🍩 🍪 🎂 🍰 🍫 🍬 🍭 🍿 ☕ 🍵 🥤 🍺 🍷 🥂 🍸 🧃"},
+            {"Activities & symbols", "⚽ 🏀 🏈 ⚾ 🎾 🏐 🏉 🎱 🏓 🏸 🥅 🏒 🥊 🥋 🎿 ⛷️ 🏂 🏋️ 🤸 🧗 🚴 🏆 🥇 🥈 🥉 🎖️ 🏅 🎗️ 🎫 🎟️ 🎭 🎨 🎬 🎤 🎧 🎼 🎹 🥁 🎷 🎺 🎸 🎻 ✅ ❌ ⭕ ❗ ❓ ⚠️ 🔔 🔕 📌 📍 🔗 🔒 🔓 🔑 💡 ⚙️ 🔧 🔨 🧲 🧪 🧬 🔭 📡 🛰️ 🚀 ✨ 💎 💯 🆗 🆕 🔴 🟢 🟡 🔵 🟣 ⚫ ⚪"},
+            {"Travel & places", "🚗 🚕 🚙 🚌 🚎 🏎️ 🚓 🚑 🚒 🚚 🚜 🚲 🛴 🛵 🏍️ 🚂 🚆 🚇 🚊 🚁 ✈️ 🚢 ⛵ 🚤 🛸 🏠 🏡 🏢 🏥 🏦 🏨 🏪 🏫 🏛️ ⛪ 🕌 🗼 🗽 🗺️ 🏞️ 🏖️ 🏝️ 🏔️ ⛰️ 🌋 🏕️ 🎡 🎢 🎠 🎪 🎰 🛒 🧭"},
+            {"Objects", "⌚ 📱 💻 ⌨️ 🖥️ 🖨️ 🖱️ 💽 💾 💿 📀 📷 📸 📹 🎥 📺 📻 🎙️ ⏱️ ⏰ 🔋 🔌 🔦 🕯️ 💸 💵 💰 💳 🧾 ✉️ 📦 📚 📖 📰 🗞️ 📝 ✏️ 🖊️ 📅 🗓️ 📊 📈 📉 🗂️ 📁 🧰 🛠️ 🧹 🧺 🧻 🧼 🔬 🎁 🎈 🎉 🎊 🎀 🛍️ 👑 💍"},
     };
 
     /** Emoji grid for tile icons; "Type your own…" accepts any emoji or short text. */
@@ -324,7 +336,11 @@ final class Dialogs {
             }
         });
         box.addView(own);
+        java.util.Set<String> seen = new java.util.HashSet<>();
         for (String[] cat : EMOJI) {
+            List<String> unique = new ArrayList<>();
+            for (String e : cat[1].split(" ")) if (!e.isEmpty() && seen.add(e)) unique.add(e);
+            if (unique.isEmpty()) continue;
             TextView h = new TextView(c);
             h.setText(cat[0]);
             h.setTextColor(UI.DIM);
@@ -333,7 +349,7 @@ final class Dialogs {
             box.addView(h);
             GridLayout g = new GridLayout(c);
             g.setColumnCount(6);
-            for (final String e : cat[1].split(" ")) {
+            for (final String e : unique) {
                 TextView t = new TextView(c);
                 t.setText(e);
                 t.setTextSize(26);
@@ -357,6 +373,38 @@ final class Dialogs {
             }
             box.addView(g);
         }
+        TextView sh = new TextView(c);
+        sh.setText("Status icons");
+        sh.setTextColor(UI.DIM);
+        sh.setTextSize(13);
+        sh.setPadding(0, UI.dp(c, 12), 0, UI.dp(c, 4));
+        box.addView(sh);
+        GridLayout sg = new GridLayout(c);
+        sg.setColumnCount(6);
+        for (final String key : Apps.BUILTIN_KEYS) {
+            TextView t = new TextView(c);
+            t.setGravity(Gravity.CENTER);
+            t.setFocusable(true);
+            t.setClickable(true);
+            Drawable d = Apps.builtinPreview(c, key);
+            d.setBounds(0, 0, UI.dp(c, 36), UI.dp(c, 36));
+            t.setCompoundDrawables(null, d, null, null);
+            StateListDrawable sl = new StateListDrawable();
+            sl.addState(new int[]{android.R.attr.state_focused}, UI.rect(UI.FOCUS, UI.dp(c, 10), 0, 0));
+            sl.addState(new int[]{}, UI.rect(0, UI.dp(c, 10), 0, 0));
+            t.setBackground(sl);
+            t.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    f.dismiss();
+                    cb.on("bi:" + key);
+                }
+            });
+            GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
+            lp.width = UI.dp(c, 54);
+            lp.height = UI.dp(c, 54);
+            sg.addView(t, lp);
+        }
+        box.addView(sg);
         f.showView("Pick an emoji", box);
     }
 

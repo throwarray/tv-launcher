@@ -14,7 +14,9 @@ import android.content.res.XmlResourceParser;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
+import android.graphics.PorterDuff;
 import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 
@@ -56,7 +58,6 @@ final class Apps {
         Intent lb = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER);
         for (ResolveInfo ri : pm.queryIntentActivities(lb, 0)) {
             ActivityInfo ai = ri.activityInfo;
-            if (ai.packageName.equals(c.getPackageName())) continue;
             out.put("app:" + ai.packageName + "/" + ai.name, ri);
             leanbackPkgs.add(ai.packageName);
         }
@@ -64,10 +65,19 @@ final class Apps {
         Intent ln = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
         for (ResolveInfo ri : pm.queryIntentActivities(ln, 0)) {
             ActivityInfo ai = ri.activityInfo;
-            if (ai.packageName.equals(c.getPackageName()) || leanbackPkgs.contains(ai.packageName)) continue;
+            if (leanbackPkgs.contains(ai.packageName)) continue;
             out.put("app:" + ai.packageName + "/" + ai.name, ri);
         }
         return out;
+    }
+
+    static boolean pkgInstalled(PackageManager pm, String pkg) {
+        try {
+            pm.getPackageInfo(pkg, 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
     }
 
     /** Adds new apps to the first tab, drops uninstalled ones. Returns true if anything changed. */
@@ -80,7 +90,11 @@ final class Apps {
         Set<String> existing = new HashSet<>();
         while (it.hasNext()) {
             Item i = it.next();
-            if (i.type == Item.APP && !found.containsKey(i.key)) {
+            if (i.type == Item.SHORTCUT && i.pkg != null && !pkgInstalled(pm, i.pkg)) {
+                iconFile(c, i).delete();
+                it.remove();
+                changed = true;
+            } else if (i.type == Item.APP && !found.containsKey(i.key)) {
                 it.remove();
                 changed = true;
             } else {
@@ -124,7 +138,8 @@ final class Apps {
     // ---------------------------------------------------------------- icons
 
     static Res resolve(Context c, Item it) {
-        String ck = it.key + "|" + it.iconMode + "|" + it.customIcon;
+        if (it.type == Item.BUILTIN) return load(c, it); // these change with the network, so they're not cached
+        String ck = it.key + "|" + it.iconMode + "|" + it.customIcon + "|" + it.iconText + "|" + it.iconTextColor + "|" + it.iconBuiltin;
         Res r = cache.get(ck);
         if (r == null) {
             r = load(c, it);
@@ -141,6 +156,18 @@ final class Apps {
     private static Res load(Context c, Item it) {
         PackageManager pm = c.getPackageManager();
         Res r = new Res();
+        if (it.type == Item.BUILTIN) {
+            r.d = builtinIcon(c, it);
+            return r;
+        }
+        if (it.iconBuiltin != null) { // a status icon, drawn in the tile's text colour
+            r.d = plainBuiltin(c, it.iconBuiltin, it.iconTextColor);
+            return r;
+        }
+        if (it.iconText != null) { // emoji or text, drawn in the chosen colour
+            r.d = new BitmapDrawable(c.getResources(), textBitmap(it.iconText, it.iconTextColor));
+            return r;
+        }
         if (it.customIcon != null) { // user-chosen image (disk, emoji/text, or another app's icon)
             Bitmap bmp = BitmapFactory.decodeFile(new File(c.getFilesDir(), it.customIcon).getAbsolutePath());
             if (bmp != null) {
@@ -175,8 +202,13 @@ final class Apps {
                     }
                 }
             } else {
+                Drawable appBanner = it.pkg != null && it.iconMode != Item.MODE_ICON && it.iconMode != Item.MODE_ROUND
+                        ? pm.getApplicationBanner(it.pkg) : null;
                 File f = iconFile(c, it);
-                if (f.exists()) {
+                if (appBanner != null) { // a shortcut uses its app's banner when the tile is in banner/auto mode
+                    r.d = appBanner;
+                    r.banner = true;
+                } else if (f.exists()) {
                     Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath());
                     if (bmp != null) r.d = new BitmapDrawable(c.getResources(), bmp);
                 }
@@ -339,6 +371,56 @@ final class Apps {
         return addLegacyShortcut(c, st, target, name, icon, into);
     }
 
+    static final String[] BUILTIN_KEYS = {"bi:apps", "bi:net", "bi:vpn", "bi:bt", "bi:recents", "bi:notif", "bi:settings"};
+
+    static Drawable builtinPreview(Context c, String key) {
+        return plainBuiltin(c, key, UI.TEXT);
+    }
+
+    /** A built-in icon in one colour, with no state (used by tiles that borrow a status icon). */
+    static Drawable plainBuiltin(Context c, String key, int color) {
+        int res;
+        switch (key) {
+            case "bi:apps": res = R.drawable.ic_apps; break;
+            case "bi:vpn": res = R.drawable.ic_vpn; break;
+            case "bi:bt": res = R.drawable.ic_bluetooth; break;
+            case "bi:recents": res = R.drawable.ic_recents; break;
+            case "bi:notif": res = R.drawable.ic_notifications; break;
+            case "bi:settings": res = R.drawable.ic_settings; break;
+            default: res = R.drawable.ic_wifi;
+        }
+        Drawable d = c.getDrawable(res).mutate();
+        d.setColorFilter(color, PorterDuff.Mode.SRC_IN);
+        return d;
+    }
+
+    /** Status bar icons: white when on, grey with a slash when off. */
+    static Drawable builtinIcon(Context c, Item it) {
+        int res;
+        boolean off = false;
+        switch (it.key) {
+            case "bi:net":
+                res = HeaderView.netKind == 2 ? R.drawable.ic_ethernet : HeaderView.netKind == 3 ? R.drawable.ic_cell : R.drawable.ic_wifi;
+                off = HeaderView.netKind == 0;
+                break;
+            case "bi:vpn": res = R.drawable.ic_vpn; off = !HeaderView.vpnOn; break;
+            case "bi:bt": res = R.drawable.ic_bluetooth; off = !HeaderView.btOn; break;
+            case "bi:apps": res = R.drawable.ic_apps; break;
+            case "bi:recents": res = R.drawable.ic_recents; break;
+            case "bi:notif": res = R.drawable.ic_notifications; break;
+            default: res = R.drawable.ic_settings;
+        }
+        Drawable icon = c.getDrawable(res).mutate();
+        if (!off) {
+            icon.setColorFilter(it.tint != 0 ? it.tint : UI.TEXT, PorterDuff.Mode.SRC_IN);
+            return icon;
+        }
+        icon.setColorFilter(UI.DIM, PorterDuff.Mode.SRC_IN);
+        Drawable slash = c.getDrawable(R.drawable.ic_slash).mutate();
+        slash.setColorFilter(UI.DIM, PorterDuff.Mode.SRC_IN);
+        return new LayerDrawable(new Drawable[]{icon, slash});
+    }
+
     static Drawable rawDrawable(Context c, Item app, boolean banner) {
         try {
             PackageManager pm = c.getPackageManager();
@@ -359,12 +441,16 @@ final class Apps {
 
     /** Renders an emoji / short text centred on a transparent square. */
     static Bitmap textBitmap(String text) {
+        return textBitmap(text, 0xFFFFFFFF);
+    }
+
+    static Bitmap textBitmap(String text, int color) {
         int s = 256;
         Bitmap b = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
         Canvas cv = new Canvas(b);
         android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         p.setTextAlign(android.graphics.Paint.Align.CENTER);
-        p.setColor(0xFFFFFFFF);
+        p.setColor(color);
         p.setTextSize(200);
         float w = p.measureText(text);
         if (w > 236) p.setTextSize(200 * 236 / w);
@@ -393,6 +479,8 @@ final class Apps {
         if (it.customIcon != null) new File(c.getFilesDir(), it.customIcon).delete();
         it.customIcon = null;
         it.customBanner = false;
+        it.iconText = null;
+        it.iconBuiltin = null;
         clearCache();
     }
 

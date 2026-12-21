@@ -39,6 +39,18 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+                    <intent-filter>
+                <action android:name="dev.throwarray.tvlauncher.action.LAUNCHER_SETTINGS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="dev.throwarray.tvlauncher.action.NOTIFICATIONS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="dev.throwarray.tvlauncher.action.SYSTEM_SETTINGS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
 
         <!-- Pinned-shortcut requests from other apps (API 26+, works once we are the default home app) -->
@@ -66,6 +78,11 @@
                 <action android:name="dev.throwarray.tvlauncher.action.TILE_REQUEST_ATTACH" />
             </intent-filter>
         </receiver>
+
+        <activity
+            android:name=".FileBrowserActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Launcher" />
 
         <activity
             android:name=".AllAppsActivity"

@@ -20,7 +20,7 @@ import android.widget.RemoteViews;
  * comes back to the front, which refreshes it if the process was killed in between.
  */
 public class StatusTile extends BroadcastReceiver {
-    private static final int GOOD = 0xFF7ED68B, DIM = 0xFF8A94A0, ON = 0xFFE0E6EE;
+    private static final int GOOD = 0xFFFFFFFF, DIM = 0xFF8A94A0, ON = 0xFFE0E6EE; // on = white, off = grey
     private static final Handler H = new Handler(Looper.getMainLooper());
     private static Context appCtx;
     private static boolean watching;
@@ -122,6 +122,9 @@ public class StatusTile extends BroadcastReceiver {
         rv.setInt(R.id.vpn_i, "setColorFilter", vpn ? GOOD : DIM);
         rv.setContentDescription(R.id.vpn_i, vpn ? "VPN on" : "VPN off");
         rv.setInt(R.id.bt_i, "setColorFilter", btColor);
+        rv.setFloat(R.id.net_i, "setAlpha", online ? 1f : 0.35f);
+        rv.setFloat(R.id.vpn_i, "setAlpha", vpn ? 1f : 0.35f);
+        rv.setFloat(R.id.bt_i, "setAlpha", btColor == DIM ? 0.35f : 1f);
         rv.setContentDescription(R.id.bt_i, btText);
         rv.setOnClickPendingIntent(R.id.net_i, screen(c, android.provider.Settings.ACTION_WIFI_SETTINGS, 1));
         rv.setOnClickPendingIntent(R.id.vpn_i, screen(c, android.provider.Settings.ACTION_VPN_SETTINGS, 2));

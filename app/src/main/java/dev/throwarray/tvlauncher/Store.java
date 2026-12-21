@@ -21,14 +21,16 @@ import java.util.UUID;
 final class Store {
     static final String DEFAULT_GROUP = "Home"; // only used when no tab exists (fresh install)
     static final int DEFAULT_COLS = 6;
+    static final String STATUS = "status"; // id of the status bar: one row shared by every tab
 
     final List<String> groups = new ArrayList<>();
     final List<Section> sections = new ArrayList<>();
     final List<Item> items = new ArrayList<>();
     boolean showHidden;
+    final Map<String, JSONObject> builtinState = new HashMap<>(); // built-in key -> its saved tile state
+    String bgCredit;            // credit line for the last random photo, if that is the background
     final Map<Integer, String> liveTiles = new HashMap<>(); // negative id -> "pkg/cls" of a live-tile receiver
     int tileSeq;                                            // last allocated live-tile id (counts down)
-    boolean showClock = true;   // time/date in the header
     boolean showStatus = true;  // network / VPN / Bluetooth icons in the header
     String activeGroup;        // the tab you were last on: new shortcuts land there
 
@@ -71,7 +73,8 @@ final class Store {
         items.clear();
         showHidden = false;
         activeGroup = null;
-        showClock = true;
+        builtinState.clear();
+        bgCredit = null;
         showStatus = true;
         liveTiles.clear();
         tileSeq = 0;
@@ -94,9 +97,18 @@ final class Store {
                 JSONObject o = new JSONObject(raw);
                 showHidden = o.optBoolean("showHidden");
                 activeGroup = o.optString("active", null);
-                showClock = o.optBoolean("clock", true);
                 showStatus = o.optBoolean("status", true);
                 tileSeq = o.optInt("tseq", 0);
+                JSONObject bp = o.optJSONObject("bplace");
+                if (bp != null) {
+                    Iterator<String> pk = bp.keys();
+                    while (pk.hasNext()) {
+                        String k = pk.next();
+                        JSONObject state = bp.optJSONObject(k);
+                        if (state != null) builtinState.put(k, state);
+                    }
+                }
+                bgCredit = o.optString("bcred", null);
                 JSONObject lt = o.optJSONObject("ltiles");
                 if (lt != null) {
                     Iterator<String> lit = lt.keys();
@@ -126,7 +138,10 @@ final class Store {
                 JSONArray sa = o.optJSONArray("sections");
                 if (sa != null) for (int i = 0; i < sa.length(); i++) sections.add(readSection(sa.getJSONObject(i)));
                 JSONArray a = o.optJSONArray("items");
-                if (a != null) for (int i = 0; i < a.length(); i++) items.add(readItem(a.getJSONObject(i)));
+                if (a != null) for (int i = 0; i < a.length(); i++) {
+                    Item ri = readItem(a.getJSONObject(i));
+                    if (ri.type != Item.BUILTIN) items.add(ri); // stale saved copies are ignored; they are regenerated
+                }
                 if (!o.optBoolean("arrow", true)) { // older builds had one global switch
                     for (Item i : items) if (i.type == Item.SHORTCUT) i.noArrow = true;
                 }
@@ -134,6 +149,7 @@ final class Store {
             } catch (JSONException ignored) {
             }
         }
+        addBuiltins();
         normalize();
         if (legacyWidgets != null) {
             Iterator<String> it = legacyWidgets.keys();
@@ -151,12 +167,23 @@ final class Store {
     /** Repairs references (missing sections, bad folders...). Returns true if it changed anything. */
     boolean normalize() {
         boolean ch = false;
+        java.util.Set<Integer> liveRefs = new java.util.HashSet<>();
+        for (Section s : sections) {
+            s.widgetSize.keySet().retainAll(s.widgets);
+            s.widgetBg.keySet().retainAll(s.widgets);
+            s.widgetScale.keySet().retainAll(s.widgets);
+            for (int id : s.widgets) if (id < 0) liveRefs.add(id);
+        }
+        liveTiles.keySet().retainAll(liveRefs);
+        statusSection();
+
         if (groups.isEmpty()) {
             groups.add(DEFAULT_GROUP);
             ch = true;
         }
         for (Iterator<Section> it = sections.iterator(); it.hasNext(); ) {
-            if (!groups.contains(it.next().group)) {
+            Section sec = it.next();
+            if (!STATUS.equals(sec.id) && !groups.contains(sec.group)) {
                 it.remove();
                 ch = true;
             }
@@ -175,6 +202,7 @@ final class Store {
                 i.group = groups.get(0);
                 ch = true;
             }
+            if (STATUS.equals(i.section)) continue;
             Section s = section(i.section);
             if (s == null || !s.group.equals(i.group)) {
                 i.section = firstSection(i.group).id;
@@ -193,6 +221,7 @@ final class Store {
                 ch = true;
             }
         }
+        statusSection();
         if (normalizeOrders()) ch = true;
         return ch;
     }
@@ -232,9 +261,15 @@ final class Store {
             JSONObject o = new JSONObject();
             o.put("showHidden", showHidden);
             if (activeGroup != null) o.put("active", activeGroup);
-            o.put("clock", showClock);
             o.put("status", showStatus);
             o.put("tseq", tileSeq);
+            JSONObject bp = new JSONObject();
+            for (Item i : items) {
+                if (i.type == Item.BUILTIN) builtinState.put(i.key, writeItem(i));
+            }
+            for (Map.Entry<String, JSONObject> e : builtinState.entrySet()) bp.put(e.getKey(), e.getValue());
+            o.put("bplace", bp);
+            if (bgCredit != null) o.put("bcred", bgCredit);
             JSONObject lt = new JSONObject();
             for (Map.Entry<Integer, String> e : liveTiles.entrySet()) lt.put(String.valueOf(e.getKey()), e.getValue());
             o.put("ltiles", lt);
@@ -258,7 +293,7 @@ final class Store {
             for (Section s : sections) sa.put(writeSection(s));
             o.put("sections", sa);
             JSONArray a = new JSONArray();
-            for (Item i : items) a.put(writeItem(i));
+            for (Item i : items) if (i.type != Item.BUILTIN) a.put(writeItem(i));
             o.put("items", a);
             String raw = o.toString();
             sp.edit().putString("data", raw).apply();
@@ -274,6 +309,23 @@ final class Store {
         s.name = o.optString("name", "");
         s.cols = Math.max(1, o.optInt("cols", DEFAULT_COLS));
         s.showTitle = o.optBoolean("title", true);
+        s.titleSet = o.optBoolean("tset");
+        s.round = o.optBoolean("round");
+        s.radius = o.optInt("radius", -1);
+        s.cardColor = o.optInt("ccol", 0);
+        s.align = o.optInt("align", Store.STATUS.equals(s.id) ? 2 : 0);
+        s.bgColor = o.optInt("sbg", 0);
+        JSONObject wsh = o.optJSONObject("wshape");
+        if (wsh != null) {
+            Iterator<String> wk = wsh.keys();
+            while (wk.hasNext()) {
+                String k = wk.next();
+                try {
+                    s.widgetShape.put(Integer.parseInt(k), wsh.optInt(k));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
         s.showLabels = o.optBoolean("labels", true);
         JSONArray w = o.optJSONArray("widgets");
         if (w != null) for (int i = 0; i < w.length(); i++) s.widgets.add(w.optInt(i));
@@ -327,6 +379,15 @@ final class Store {
         o.put("name", s.name);
         o.put("cols", s.cols);
         o.put("title", s.showTitle);
+        if (s.titleSet) o.put("tset", true);
+        if (s.round) o.put("round", true);
+        o.put("radius", s.radius);
+        o.put("ccol", s.cardColor);
+        o.put("align", s.align);
+        o.put("sbg", s.bgColor);
+        JSONObject wsh = new JSONObject();
+        for (Map.Entry<Integer, Integer> e : s.widgetShape.entrySet()) wsh.put(String.valueOf(e.getKey()), (int) e.getValue());
+        o.put("wshape", wsh);
         o.put("labels", s.showLabels);
         JSONArray w = new JSONArray();
         for (int id : s.widgets) w.put(id);
@@ -365,10 +426,18 @@ final class Store {
         i.folder = o.optString("folder", null);
         i.hidden = o.optBoolean("hidden");
         i.noLabels = o.optBoolean("nolabels");
+        i.spanC = Math.max(1, o.optInt("sc", 1));
+        i.spanR = Math.max(1, o.optInt("sr", 1));
+        i.shape = o.optInt("shape");
+        i.iconScale = o.optInt("isc", 100);
+        i.iconBuiltin = o.optString("ibi", null);
+        i.tint = o.optInt("btn");
         i.noTitle = o.optBoolean("notitle");
         i.noArrow = o.optBoolean("noarrow");
         i.iconMode = o.optInt("mode");
         i.customIcon = o.optString("cicon", null);
+        i.iconText = o.optString("itext", null);
+        i.iconTextColor = o.optInt("itcol", 0xFFFFFFFF);
         i.customBanner = o.optBoolean("cbanner");
         i.bg = o.optInt("bg");
         return i;
@@ -389,10 +458,21 @@ final class Store {
         if (i.folder != null) o.put("folder", i.folder);
         o.put("hidden", i.hidden);
         if (i.noLabels) o.put("nolabels", true);
+        if (i.spanC != 1) o.put("sc", i.spanC);
+        if (i.spanR != 1) o.put("sr", i.spanR);
+        if (i.shape != 0) o.put("shape", i.shape);
+        if (i.iconScale != 100) o.put("isc", i.iconScale);
+        if (i.iconBuiltin != null) o.put("ibi", i.iconBuiltin);
+        if (i.tint != 0) o.put("btn", i.tint);
+        if (i.iconBuiltin != null || i.iconTextColor != 0xFFFFFFFF) o.put("itcol", i.iconTextColor);
         if (i.noTitle) o.put("notitle", true);
         if (i.noArrow) o.put("noarrow", true);
         o.put("mode", i.iconMode);
         if (i.customIcon != null) o.put("cicon", i.customIcon);
+        if (i.iconText != null) {
+            o.put("itext", i.iconText);
+            o.put("itcol", i.iconTextColor);
+        }
         if (i.customBanner) o.put("cbanner", true);
         o.put("bg", i.bg);
         return o;
@@ -556,6 +636,72 @@ final class Store {
     }
 
     // ------------------------------------------------------------------ groups
+
+    /** Adds a spacer (an empty stub) to the top of a section. */
+    Item addSpacer(Section s) {
+        Item it = new Item();
+        it.type = Item.SPACER;
+        it.key = "sp:" + newId();
+        it.defaultLabel = "Spacer";
+        it.group = s.group;
+        it.section = s.id;
+        items.add(it);
+        s.order.add(0, it.key);
+        return it;
+    }
+
+    /** Built-in tiles (network, VPN, Bluetooth, recents, notifications, settings): generated each launch, never saved. */
+    /** Default status bar items: network, VPN and Bluetooth, then recents, notifications and settings (right-aligned). */
+    private void addBuiltins() {
+        Section s = statusSection();
+        String[][] defs = {{"bi:apps", "All apps"}, {"bi:net", "Network"}, {"bi:vpn", "VPN"}, {"bi:bt", "Bluetooth"},
+                {"bi:recents", "Recent apps"}, {"bi:notif", "Notifications"}, {"bi:settings", "Settings"}};
+        for (String[] d : defs) {
+            if (find(d[0]) != null) continue;
+            Item it = new Item();
+            it.type = Item.BUILTIN;
+            it.key = d[0];
+            it.defaultLabel = d[1];
+            it.group = "";
+            it.section = s.id;
+            JSONObject st = builtinState.get(d[0]);
+            if (st != null) { // everything the user changed about it, restored
+                Item saved = readItem(st);
+                if (section(saved.section) != null) it.section = saved.section;
+                it.folder = saved.folder;
+                it.hidden = saved.hidden;
+                it.shape = saved.shape;
+                it.iconScale = saved.iconScale;
+                it.bg = saved.bg;
+                it.tint = saved.tint;
+                it.iconTextColor = saved.iconTextColor;
+                it.iconBuiltin = saved.iconBuiltin;
+                it.label = saved.label;
+            }
+            items.add(it);
+        }
+        // the first status items sit at the start of the row, in the order above
+        for (int i = defs.length - 1; i >= 0; i--) {
+            Item it = find(defs[i][0]);
+            if (it != null && s.id.equals(it.section) && !s.order.contains(it.key)) s.order.add(0, it.key);
+        }
+    }
+
+    /** The status bar: a single shared row (square tiles and one-row widgets), not part of any tab. */
+    Section statusSection() {
+        Section s = section(STATUS);
+        if (s == null) {
+            s = new Section();
+            s.id = STATUS;
+            s.group = "";
+            s.cols = 12;
+            s.showTitle = false;
+            s.showLabels = false;
+            s.align = 2;
+            sections.add(s);
+        }
+        return s;
+    }
 
     /** Allocates an id for a live tile (negative, so it never clashes with a system widget id). */
     int newTileId() {

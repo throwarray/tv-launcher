@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -25,12 +26,20 @@ import android.widget.TextView;
 /** Top bar: clock + date, network / VPN / Bluetooth icons, notification bell with count, settings, menu. */
 final class HeaderView extends LinearLayout {
 
+    static volatile int netKind;          // 0 none, 1 Wi-Fi, 2 Ethernet, 3 mobile
+    static volatile boolean vpnOn, btOn, btConn;
+    static Runnable onChange;             // the launcher redraws the status bar when this changes
+
+    static void notifyStatus() {
+        Runnable r = onChange;
+        if (r != null) r.run();
+    }
+
     private final ImageView netI, vpnI, btI;
     private final FrameLayout netBtn, vpnBtn, btBtn;
     private final FrameLayout notifBtn, settingsBtn, menuBtn;
     private final TextView notifBadge;
     private final FrameLayout recentsBtn;
-    private TextClock timeV, dateV;
     private final Handler main = new Handler(Looper.getMainLooper());
     private ConnectivityManager cm;
     private boolean started;
@@ -57,23 +66,6 @@ final class HeaderView extends LinearLayout {
         setOrientation(HORIZONTAL);
         setGravity(Gravity.CENTER_VERTICAL);
 
-        LinearLayout left = new LinearLayout(c);
-        left.setOrientation(VERTICAL);
-        TextClock time = new TextClock(c);
-        timeV = time;
-        time.setFormat12Hour("h:mm a");
-        time.setFormat24Hour("HH:mm");
-        time.setTextColor(UI.TEXT);
-        time.setTextSize(34);
-        TextClock date = new TextClock(c);
-        dateV = date;
-        date.setFormat12Hour("EEEE, MMMM d");
-        date.setFormat24Hour("EEEE, MMMM d");
-        date.setTextColor(UI.DIM);
-        date.setTextSize(14);
-        left.addView(time);
-        left.addView(date);
-        addView(left, new LayoutParams(0, -2, 1f));
 
         netBtn = UI.iconButton(c, R.drawable.ic_wifi, "Network");
         vpnBtn = UI.iconButton(c, R.drawable.ic_vpn, "VPN");
@@ -102,7 +94,7 @@ final class HeaderView extends LinearLayout {
         notifBtn.addView(notifBadge, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END));
 
         int gap = UI.dp(c, 8), size = UI.dp(c, 44);
-        View[] buttons = {netBtn, vpnBtn, btBtn, recentsBtn, notifBtn, settingsBtn};
+        View[] buttons = {};
         for (View v : buttons) {
             LayoutParams lp = new LayoutParams(size, size);
             lp.leftMargin = gap;
@@ -180,6 +172,12 @@ final class HeaderView extends LinearLayout {
         }
     }
 
+
+    /** The status bar sits to the right of the clock, in the same row. */
+    void setStatusBar(View v) {
+        addView(v, new LayoutParams(0, -2, 1f));
+    }
+
     void setStatusVisible(boolean visible) {
         int v = visible ? VISIBLE : GONE;
         netBtn.setVisibility(v);
@@ -187,11 +185,6 @@ final class HeaderView extends LinearLayout {
         btBtn.setVisibility(v);
     }
 
-    void setClockVisible(boolean visible) {
-        int v = visible ? VISIBLE : GONE;
-        timeV.setVisibility(v);
-        dateV.setVisibility(v);
-    }
 
     View notifButton() {
         return notifBtn;
@@ -270,8 +263,11 @@ final class HeaderView extends LinearLayout {
             netI.setImageResource(R.drawable.ic_wifi);
             netI.setContentDescription(wifi ? "Wi-Fi" : "No network");
         }
-        tint(netI, (eth || wifi || cell) ? UI.GOOD : UI.DIM);
-        tint(vpnI, vp ? UI.GOOD : UI.DIM);
+        netKind = eth ? 2 : wifi ? 1 : cell ? 3 : 0;
+        vpnOn = vp;
+        notifyStatus();
+        tint(netI, (eth || wifi || cell) ? UI.TEXT : UI.DIM);
+        tint(vpnI, vp ? UI.TEXT : UI.DIM);
         vpnI.setContentDescription(vp ? "VPN on" : "VPN off");
     }
 
@@ -284,6 +280,8 @@ final class HeaderView extends LinearLayout {
         try {
             if (!a.isEnabled()) {
                 tint(btI, UI.DIM);
+                btOn = false;
+                notifyStatus();
                 btI.setContentDescription("Bluetooth off");
                 return;
             }
@@ -294,7 +292,10 @@ final class HeaderView extends LinearLayout {
                 } catch (Exception ignored) {
                 }
             }
-            tint(btI, conn ? UI.GOOD : UI.TEXT); // green = device connected, white = on, grey = off
+            btOn = true;
+            btConn = conn;
+            notifyStatus();
+            tint(btI, conn ? UI.TEXT : UI.TEXT); // green = device connected, white = on, grey = off
             btI.setContentDescription(conn ? "Bluetooth connected" : "Bluetooth on");
         } catch (SecurityException e) {
             tint(btI, UI.DIM);

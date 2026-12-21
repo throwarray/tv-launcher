@@ -25,6 +25,7 @@ import android.graphics.Bitmap;
 import android.media.MediaMetadataRetriever;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -61,10 +62,11 @@ import java.util.Map;
 import java.util.List;
 
 public class MainActivity extends Activity implements Flyout.Host {
-    private static final int REQ_BIND = 11, REQ_CONFIG = 12, REQ_PICK_BG = 13, REQ_STORAGE = 14, REQ_PICK_ICON = 15, REQ_STORAGE_ICON = 16, REQ_CREATE_SC = 17;
+    private static final int REQ_BIND = 11, REQ_CONFIG = 12, REQ_PICK_BG = 13, REQ_STORAGE = 14, REQ_PICK_ICON = 15, REQ_STORAGE_ICON = 16, REQ_CREATE_SC = 17, REQ_EXPLORER_BG = 21, REQ_EXPLORER_ICON = 22, REQ_EXPLORER_SC = 23;
     private static final int[] RADIUS_CHOICES = {0, 4, 8, 10, 14, 20, 28};
     private static final int HOST_ID = 4242;
     private static final int D_LEFT = 0, D_RIGHT = 1, D_UP = 2, D_DOWN = 3;
+    private static final int[] STATUS_COL_CHOICES = {6, 8, 10, 12, 14, 16};
     private static final int[] COL_CHOICES = {2, 3, 4, 5, 6, 7, 8, 10};
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -80,6 +82,11 @@ public class MainActivity extends Activity implements Flyout.Host {
     private final List<Tile> tiles = new ArrayList<>();
     private final List<WidgetFrame> widgetFrames = new ArrayList<>();
     private int movingWidget = -1;
+    private Section pendingInto;      // where a shortcut or widget chosen from a menu should go
+    static final String ACTION_LAUNCHER_SETTINGS = "dev.throwarray.tvlauncher.action.LAUNCHER_SETTINGS";
+    static final String ACTION_NOTIFICATIONS = "dev.throwarray.tvlauncher.action.NOTIFICATIONS";
+    static final String ACTION_SYSTEM_SETTINGS = "dev.throwarray.tvlauncher.action.SYSTEM_SETTINGS";
+    private LinearLayout statusBar;
     private Map<String, LiveTiles.Info> liveIndex = new HashMap<>();
     private final Map<Integer, FrameLayout> liveHosts = new HashMap<>();
     private final Map<Integer, int[]> liveSize = new HashMap<>();   // tile id -> {logicalWidthPx, logicalHeightPx}
@@ -141,6 +148,7 @@ public class MainActivity extends Activity implements Flyout.Host {
         NotifService.listeners.add(notifListener);
         LiveTiles.listener = liveListener;
         refreshAll(null);
+        handleIntent(getIntent());
     }
 
     @Override
@@ -204,6 +212,7 @@ public class MainActivity extends Activity implements Flyout.Host {
         gridScroll.scrollTo(0, 0);
         rebuildGrid(null);
         focusFirstTile();
+        handleIntent(i);
     }
 
     private final Runnable resync = new Runnable() {
@@ -230,6 +239,7 @@ public class MainActivity extends Activity implements Flyout.Host {
     };
 
     private int badgeFor(Item it) {
+        if (it.type == Item.BUILTIN) return "bi:notif".equals(it.key) ? NotifService.total : 0;
         if (it.type != Item.FOLDER) return NotifService.countFor(it.pkg);
         int n = 0;
         Section s = store.section(it.section);
@@ -275,7 +285,7 @@ public class MainActivity extends Activity implements Flyout.Host {
         header.setActions(new Runnable() {
             @Override public void run() { togglePanel(); }
         }, new Runnable() {
-            @Override public void run() { openSystemSettings(); }
+            @Override public void run() { showLauncherMenu(); }
         }, new Runnable() {
             @Override public void run() { showLauncherMenu(); }
         });
@@ -284,6 +294,7 @@ public class MainActivity extends Activity implements Flyout.Host {
         tabScroll.setHorizontalScrollBarEnabled(false);
         tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
+        tabs.setPadding(UI.dp(this, 4), 0, UI.dp(this, 4), 0);
         tabScroll.addView(tabs);
 
         top = new LinearLayout(this);
@@ -292,6 +303,9 @@ public class MainActivity extends Activity implements Flyout.Host {
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-1, -2);
         tp.topMargin = UI.dp(this, 14);
         tp.bottomMargin = UI.dp(this, 6);
+        statusBar = new LinearLayout(this);
+        statusBar.setOrientation(LinearLayout.VERTICAL);
+        header.setStatusBar(statusBar);
         top.addView(tabScroll, tp);
 
         gridScroll = new ScrollView(this);
@@ -315,11 +329,12 @@ public class MainActivity extends Activity implements Flyout.Host {
             mainCol.addView(top, new LinearLayout.LayoutParams(-1, -2));
         }
         mainCol.addView(gridScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
-        header.setClockVisible(store.showClock);
+        HeaderView.onChange = new Runnable() {
+            @Override public void run() {
+                if (statusBar != null && !flyout.isOpen()) rebuildGrid(focusedKey());
+            }
+        };
         header.setStatusVisible(store.showStatus);
-        header.setSettingsLongAction(new Runnable() {
-            @Override public void run() { showLauncherMenu(); }
-        });
         header.setRecentsAction(new Runnable() {
             @Override public void run() { startActivity(new Intent(MainActivity.this, RecentsActivity.class)); }
         });
@@ -418,7 +433,7 @@ public class MainActivity extends Activity implements Flyout.Host {
             List<Section> secs = store.sectionsIn(currentGroup);
             boolean anyHeaders = secs.size() > 1 || !secs.get(0).name.isEmpty();
             for (Section s : secs) {
-                boolean headers = anyHeaders && s.showTitle;
+                boolean headers = s.showTitle && (anyHeaders || s.titleSet);
                 if (headers) content.addView(sectionHeader(s));
                 List<Object> entries = entriesFor(s);
                 if (entries.isEmpty() && headers) {
@@ -433,6 +448,7 @@ public class MainActivity extends Activity implements Flyout.Host {
                 }
             }
         }
+        rebuildStatus();
         View target = null;
         if (focusKey != null) {
             for (Tile t : tiles) if (t.item.key.equals(focusKey)) target = t;
@@ -459,6 +475,71 @@ public class MainActivity extends Activity implements Flyout.Host {
         return h;
     }
 
+    /** Corner radius for a shape: 0 = the section's shape, 1 = square, 2 = circle. */
+    private int tileRadiusPx(Section s, int shape, int cardW) {
+        int sh = shape != 0 ? shape : (s.round ? 2 : 1);
+        if (sh == 2) return cardW / 2;
+        return s.radius >= 0 ? UI.dp(this, s.radius) : UI.dp(this, store.tileRadius);
+    }
+
+    private int tileRadiusPx(Section s, Item it, int cardW) {
+        return tileRadiusPx(s, it != null ? it.shape : 0, cardW);
+    }
+
+    /** Pushes each row's tiles to the left, centre or right, using empty stub cells. */
+    private void alignRows(Mosaic g, Section s) {
+        if (s.align == 0) return;
+        int rows = 0;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            Mosaic.LP lp = (Mosaic.LP) g.getChildAt(i).getLayoutParams();
+            rows = Math.max(rows, lp.row + lp.rs);
+        }
+        for (int r = 0; r < rows; r++) {
+            List<Mosaic.LP> inRow = new ArrayList<>();
+            int used = 0;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                Mosaic.LP lp = (Mosaic.LP) g.getChildAt(i).getLayoutParams();
+                if (lp.row == r) {
+                    inRow.add(lp);
+                    used = Math.max(used, lp.col + lp.cs);
+                }
+            }
+            int lead = Math.max(0, s.cols - used);
+            if (lead == 0 || inRow.isEmpty()) continue;
+            int left = s.align == 2 ? lead : lead / 2;
+            int right = lead - left;
+            for (Mosaic.LP lp : inRow) lp.col += left;
+            if (left > 0) addFiller(g, left, r, 0);
+            if (right > 0) addFiller(g, right, r, used + left);
+        }
+    }
+
+    private void addFiller(Mosaic g, int cs, int row, int col) {
+        Mosaic.LP fl = new Mosaic.LP();
+        fl.row = row;
+        fl.col = col;
+        fl.cs = cs;
+        fl.rs = 1;
+        g.addView(new View(this), fl);
+    }
+
+    /** The status bar: one row shared by every tab; its rows are as tall as the widgets placed in it. */
+    private void rebuildStatus() {
+        statusBar.removeAllViews();
+        Section s = store.statusSection();
+        List<Object> entries = entriesFor(s);
+        if (entries.isEmpty()) {
+            TextView hint = new TextView(this);
+            hint.setText("Status bar: shortcuts, widgets and spacers here appear on every tab. Add them from the status bar's section settings");
+            hint.setTextColor(UI.DIM);
+            hint.setTextSize(12);
+            hint.setPadding(UI.dp(this, 10), UI.dp(this, 4), 0, UI.dp(this, 4));
+            statusBar.addView(hint);
+            return;
+        }
+        statusBar.addView(buildGrid(s, entries, false));
+    }
+
     private int labelBlockPx;
 
     /** Height a tile's label adds under its card. */
@@ -480,6 +561,11 @@ public class MainActivity extends Activity implements Flyout.Host {
     }
 
     private int[] cellMetrics(Section s, boolean labels) {
+        if (Store.STATUS.equals(s.id)) { // status bar: square cells on one row
+            int cw = contentW / Math.max(1, s.cols), tm = UI.dp(this, 4), pad = UI.dp(this, 4);
+            int card = cw - 2 * (tm + pad);  // the tile adds its own padding inside the margin
+            return new int[]{cw, card + 2 * (tm + pad), card, card};
+        }
         int cellW = contentW / Math.max(1, s.cols);
         int cardW = cardWFor(s.cols), cardH = cardW * 9 / 16;
         int cellH = cardH + UI.dp(this, 16) + (labels ? labelBlock() : 0);
@@ -526,13 +612,13 @@ public class MainActivity extends Activity implements Flyout.Host {
             c = 2;
             r = 1;
         }
-        return new int[]{Math.max(1, Math.min(s.cols, c)), Math.max(1, Math.min(6, r))};
+        return new int[]{Math.max(1, Math.min(s.cols, c)), Store.STATUS.equals(s.id) ? Math.max(1, r) : Math.max(1, Math.min(6, r))};
     }
 
     /** Content scale: the chosen percentage, else shrink just enough to fit the widget's minimum size (never below 50%). */
     private float widgetScaleFor(Section s, int id, AppWidgetProviderInfo info, int wpx, int hpx) {
         Integer pct = s.widgetScale.get(id);
-        if (pct != null && pct > 0) return Math.max(0.5f, Math.min(1f, pct / 100f));
+        if (pct != null && pct > 0) return Math.max(0.5f, Math.min(2f, pct / 100f));
         int minW = info.minResizeWidth > 0 ? Math.min(info.minResizeWidth, info.minWidth) : info.minWidth;
         int minH = info.minResizeHeight > 0 ? Math.min(info.minResizeHeight, info.minHeight) : info.minHeight;
         float f = 1f;
@@ -565,7 +651,7 @@ public class MainActivity extends Activity implements Flyout.Host {
         hv.setScaleX(scale);
         hv.setScaleY(scale);
         final Section sec = s;
-        WidgetFrame w = new WidgetFrame(this, UI.dp(this, store.tileRadius), new Runnable() {
+        WidgetFrame w = new WidgetFrame(this, tileRadiusPx(s, s.widgetShape.containsKey(id) ? s.widgetShape.get(id) : 0, m[2]), new Runnable() {
             @Override public void run() { openWidgetApp(info); }
         }, new Runnable() {
             @Override public void run() { showWidgetMenu(sec, id); }
@@ -586,6 +672,7 @@ public class MainActivity extends Activity implements Flyout.Host {
         int[] m = cellMetrics(s, labels);
         int tm = UI.dp(this, 4);
         Mosaic g = new Mosaic(this, s.cols, m[0], m[1]);
+        if (s.bgColor != 0) g.setBackground(UI.rect(s.bgColor, UI.dp(this, 12), 0, 0));
         int n = entries.size();
         int[][] spans = new int[n][];
         AppWidgetProviderInfo[] infos = new AppWidgetProviderInfo[n];
@@ -594,6 +681,8 @@ public class MainActivity extends Activity implements Flyout.Host {
             if (o instanceof Integer) {
                 infos[i] = (Integer) o < 0 ? null : awm.getAppWidgetInfo((Integer) o);
                 spans[i] = widgetSpan(s, (Integer) o, infos[i]);
+            } else if (((Item) o).type == Item.SPACER) {
+                spans[i] = new int[]{((Item) o).spanC, ((Item) o).spanR};
             } else {
                 spans[i] = new int[]{1, 1};
             }
@@ -606,6 +695,13 @@ public class MainActivity extends Activity implements Flyout.Host {
             lp.col = pos[i][1];
             lp.cs = Math.min(spans[i][0], s.cols);
             lp.rs = spans[i][1];
+            if (o instanceof Item && ((Item) o).type == Item.SPACER) {
+                lp.setMargins(tm, tm, tm, tm);
+                View sp = spacerView((Item) o);
+                g.addView(sp, lp);
+                focusables.add(sp);
+                continue;
+            }
             if (o instanceof Item) {
                 final Item it = (Item) o;
                 Apps.Res res = null;
@@ -620,7 +716,9 @@ public class MainActivity extends Activity implements Flyout.Host {
                     res = Apps.resolve(this, it);
                 }
                 Tile t = new Tile(this, it, m[2], m[3], res, preview, badgeFor(it), it.key.equals(movingKey),
-                        UI.dp(this, store.tileRadius), labels, it.type == Item.SHORTCUT && !it.noArrow);
+                        tileRadiusPx(s, it, m[2]), labels, it.type == Item.SHORTCUT && !it.noArrow);
+                t.restyle(it.bg != 0 ? it.bg : (it.type == Item.FOLDER ? 0xFF3A4660 : (s.cardColor != 0 ? s.cardColor : UI.CARD)), tileRadiusPx(s, it, m[2]));
+                t.setIconScale(it.iconScale / 100f);
                 t.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) { launch(it); }
                 });
@@ -643,6 +741,7 @@ public class MainActivity extends Activity implements Flyout.Host {
                 focusables.add(f);
             }
         }
+        alignRows(g, s);
         return g;
     }
 
@@ -763,6 +862,66 @@ public class MainActivity extends Activity implements Flyout.Host {
         return s == null ? Store.DEFAULT_COLS : s.cols;
     }
 
+    /** A spacer: an empty stub. Focus shows a faint ring; OK or long-press opens its size menu. */
+    private View spacerView(final Item it) {
+        final GradientDrawable ring = UI.rect(0, UI.dp(this, store.tileRadius), 0, 0);
+        FrameLayout f = new FrameLayout(this);
+        f.setFocusable(true);
+        f.setClickable(true);
+        f.setBackground(ring);
+        f.setTag(it.key);
+        f.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override public void onFocusChange(View v, boolean focused) {
+                ring.setStroke(focused ? UI.dp(MainActivity.this, 2) : 0, UI.HIGHLIGHT);
+            }
+        });
+        f.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showSpacerMenu(it); }
+        });
+        f.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) {
+                showSpacerMenu(it);
+                return true;
+            }
+        });
+        return f;
+    }
+
+    /** Spacer menu: width and height in cells, move, remove. */
+    private void showSpacerMenu(final Item it) {
+        final Section sec = store.section(it.section);
+        if (sec == null) return;
+        Dialogs.Menu m = new Dialogs.Menu(this, "Spacer").rebuild(new Runnable() {
+            @Override public void run() { showSpacerMenu(it); }
+        });
+        m.add("Wider", new Runnable() {
+            @Override public void run() { it.spanC = Math.min(sec.cols, it.spanC + 1); store.save(); rebuildGrid(it.key); }
+        });
+        m.add("Narrower", new Runnable() {
+            @Override public void run() { it.spanC = Math.max(1, it.spanC - 1); store.save(); rebuildGrid(it.key); }
+        });
+        m.add("Taller", new Runnable() {
+            @Override public void run() { it.spanR = Math.min(6, it.spanR + 1); store.save(); rebuildGrid(it.key); }
+        });
+        m.add("Shorter", new Runnable() {
+            @Override public void run() { it.spanR = Math.max(1, it.spanR - 1); store.save(); rebuildGrid(it.key); }
+        });
+        m.sep();
+        m.addClose("Move (reorder)", new Runnable() {
+            @Override public void run() { startMove(it); }
+        });
+        m.addClose("Remove spacer", new Runnable() {
+            @Override public void run() {
+                sec.order.remove(it.key);
+                store.items.remove(it);
+                store.save();
+                rebuildGrid(null);
+                focusFirstTile();
+            }
+        });
+        m.show();
+    }
+
     private void startMove(Item it) {
         movingKey = it.key;
         moveStart = SystemClock.uptimeMillis();
@@ -786,7 +945,8 @@ public class MainActivity extends Activity implements Flyout.Host {
                 AppWidgetProviderInfo info = id < 0 || awm == null ? null : awm.getAppWidgetInfo(id);
                 spans[i] = widgetSpan(s, id, info);
             } else {
-                spans[i] = new int[]{1, 1};
+                Item si = store.find(t);
+                spans[i] = si != null && si.type == Item.SPACER ? new int[]{si.spanC, si.spanR} : new int[]{1, 1};
             }
         }
         int target = neighbour(Mosaic.place(spans, s.cols), spans, idx, dir, s.cols);
@@ -862,6 +1022,26 @@ public class MainActivity extends Activity implements Flyout.Host {
     // ------------------------------------------------------------------ launching / folders
 
     private void launch(Item it) {
+        if (it.type == Item.BUILTIN) {
+            try {
+            switch (it.key) {
+                case "bi:apps": startActivity(new Intent(this, AllAppsActivity.class)); break;
+                case "bi:recents": startActivity(new Intent(this, RecentsActivity.class)); break;
+                case "bi:notif": togglePanel(); break;
+                case "bi:settings": showLauncherMenu(); break;
+                case "bi:vpn": HeaderView.launch(this, new Intent(Settings.ACTION_VPN_SETTINGS)); break;
+                case "bi:bt": HeaderView.launch(this, new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)); break;
+                default: HeaderView.launch(this, new Intent(Settings.ACTION_WIFI_SETTINGS));
+            }
+            } catch (Exception e) {
+                try {
+                    HeaderView.openSettings(this);
+                } catch (Exception ignored) {
+                }
+                Dialogs.toast(this, "That screen isn't available on this device");
+            }
+            return;
+        }
         if (it.type == Item.FOLDER) {
             openFolder = it.key;
             rebuildGrid(null);
@@ -926,57 +1106,89 @@ public class MainActivity extends Activity implements Flyout.Host {
     // ------------------------------------------------------------------ tile menu
 
     private void showTileMenu(final Item it) {
-        Dialogs.Menu m = new Dialogs.Menu(this, it.displayLabel());
+        if (it.type == Item.SPACER) {
+            showSpacerMenu(it);
+            return;
+        }
+        Dialogs.Menu m = new Dialogs.Menu(this, it.displayLabel()).rebuild(new Runnable() {
+            @Override public void run() { showTileMenu(it); }
+        });
+        final boolean inStatus = Store.STATUS.equals(it.section);
+        pendingInto = null;
+        // what it is
         if (it.type == Item.FOLDER) {
             m.add("Open", new Runnable() {
                 @Override public void run() { launch(it); }
             });
         } else if (it.pkg != null) {
-            m.add("App info", new Runnable() {
+            m.addClose("App info", new Runnable() {
                 @Override public void run() {
                     try {
-                        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                Uri.parse("package:" + it.pkg)));
+                        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + it.pkg)));
                     } catch (Exception e) {
                         Dialogs.toast(MainActivity.this, "App info isn't available on this device");
                     }
                 }
             });
         }
-        m.add("Rename", new Runnable() {
+        if (it.type == Item.SHORTCUT) {
+            m.addClose("Delete shortcut", new Runnable() {
+                @Override public void run() {
+                    Dialogs.confirm(MainActivity.this, "Delete shortcut", "Remove \"" + it.displayLabel() + "\"?", new Runnable() {
+                        @Override public void run() {
+                            Apps.deleteShortcut(MainActivity.this, store, it);
+                            rebuildGrid(null);
+                            focusFirstTile();
+                        }
+                    });
+                }
+            });
+        }
+        if (it.type == Item.FOLDER) {
+            m.addClose("Delete folder", new Runnable() {
+                @Override public void run() {
+                    Dialogs.confirm(MainActivity.this, "Delete folder",
+                            "Tiles inside \"" + it.displayLabel() + "\" stay in this section.", new Runnable() {
+                                @Override public void run() {
+                                    if (it.key.equals(openFolder)) openFolder = null;
+                                    store.removeFolder(it);
+                                    store.save();
+                                    rebuildGrid(null);
+                                    focusFirstTile();
+                                }
+                            });
+                }
+            });
+        }
+        m.sep();
+        // where it goes
+        m.addClose("Rename", new Runnable() {
             @Override public void run() { renameTile(it); }
         });
-        m.add("Move (reorder)", new Runnable() {
+        m.addClose("Move (reorder)", new Runnable() {
             @Override public void run() { startMove(it); }
         });
         if (it.type != Item.FOLDER) {
-            final Section sec = store.section(it.section);
+            Section sec = store.section(it.section);
             if (it.folder != null || (sec != null && !store.foldersIn(sec).isEmpty())) {
                 m.add("Move to folder…", new Runnable() {
                     @Override public void run() { moveToFolder(it); }
                 });
             }
-        }
-        if (store.sectionsIn(it.group).size() > 1) {
-            m.add("Move to section…", new Runnable() {
-                @Override public void run() { moveToSection(it); }
-            });
+            if (store.sections.size() > 1) {
+                m.add("Move to section…", new Runnable() {
+                    @Override public void run() { moveToSection(it); }
+                });
+            }
         }
         m.add("Move to group…", new Runnable() {
             @Override public void run() { moveToGroup(it); }
         });
+        m.sep();
+        // how it looks and shows
         if (it.type != Item.FOLDER) {
             m.add("Icon…", new Runnable() {
                 @Override public void run() { showIconMenu(it); }
-            });
-        }
-        if (it.type == Item.SHORTCUT) {
-            m.add("Shortcut arrow: " + (it.noArrow ? "hidden" : "shown"), new Runnable() {
-                @Override public void run() {
-                    it.noArrow = !it.noArrow;
-                    store.save();
-                    rebuildGrid(it.key);
-                }
             });
         }
         m.add("Tile colour…", new Runnable() {
@@ -990,26 +1202,6 @@ public class MainActivity extends Activity implements Flyout.Host {
                 });
             }
         });
-        m.add(it.hidden ? "Unhide" : "Hide", new Runnable() {
-            @Override public void run() {
-                it.hidden = !it.hidden;
-                store.save();
-                rebuildGrid(store.showHidden ? it.key : null);
-                if (!store.showHidden) focusFirstTile();
-            }
-        });
-        if (it.type != Item.FOLDER) {
-            m.add("Reset tile", new Runnable() {
-                @Override public void run() {
-                    it.label = null;
-                    it.iconMode = Item.MODE_AUTO;
-                    it.bg = 0;
-                    Apps.deleteCustomIcon(MainActivity.this, it);
-                    store.save();
-                    rebuildGrid(it.key);
-                }
-            });
-        }
         if (it.type == Item.FOLDER) {
             m.add("App titles inside: " + (it.noLabels ? "hidden" : "shown"), new Runnable() {
                 @Override public void run() {
@@ -1026,16 +1218,40 @@ public class MainActivity extends Activity implements Flyout.Host {
                 }
             });
         }
-        m.add("Section settings…", new Runnable() {
+        m.add(it.hidden ? "Unhide" : "Hide", new Runnable() {
             @Override public void run() {
-                Section sc = store.section(it.section);
-                if (sc != null) showSectionMenu(sc);
+                it.hidden = !it.hidden;
+                store.save();
+                rebuildGrid(store.showHidden ? it.key : null);
+                if (!store.showHidden) focusFirstTile();
             }
         });
-        m.add("Launcher settings…", new Runnable() {
-            @Override public void run() { showLauncherMenu(); }
-        });
+        if (it.type != Item.FOLDER) {
+            m.add("Reset tile", new Runnable() {
+                @Override public void run() {
+                    it.label = null;
+                    it.iconMode = Item.MODE_AUTO;
+                    it.bg = 0;
+                    it.shape = 0;
+                    it.iconScale = 100;
+                    it.tint = 0;
+                    it.iconTextColor = 0xFFFFFFFF;
+                    Apps.deleteCustomIcon(MainActivity.this, it);
+                    store.save();
+                    rebuildGrid(it.key);
+                }
+            });
+        }
+        if (it.type == Item.APP && badgeFor(it) > 0) {
+            m.add("Mark notifications read", new Runnable() {
+                @Override public void run() {
+                    NotifService.markPackageRead(MainActivity.this, it.pkg);
+                    rebuildGrid(it.key);
+                }
+            });
+        }
         m.sep();
+        // shortcuts and system tools for the app
         if (it.type == Item.APP) {
             m.add("Shortcuts…", new Runnable() {
                 @Override public void run() { showShortcutsMenu(it); }
@@ -1043,38 +1259,18 @@ public class MainActivity extends Activity implements Flyout.Host {
             m.add("Shizuku actions…", new Runnable() {
                 @Override public void run() { shizukuMenu(it); }
             });
+            m.sep();
         }
-        m.sep();
-        if (it.type == Item.SHORTCUT) {
-            m.add("Delete shortcut", new Runnable() {
-                @Override public void run() {
-                    Dialogs.confirm(MainActivity.this, "Delete shortcut", "Remove \"" + it.displayLabel() + "\"?",
-                            new Runnable() {
-                                @Override public void run() {
-                                    Apps.deleteShortcut(MainActivity.this, store, it);
-                                    rebuildGrid(null);
-                                    focusFirstTile();
-                                }
-                            });
-                }
+        // section and launcher settings
+        final Section sec = store.section(it.section);
+        if (sec != null) {
+            m.add("Section settings…", new Runnable() {
+                @Override public void run() { showSectionMenu(sec); }
             });
         }
-        if (it.type == Item.FOLDER) {
-            m.add("Delete folder", new Runnable() {
-                @Override public void run() {
-                    Dialogs.confirm(MainActivity.this, "Delete folder",
-                            "Tiles inside \"" + it.displayLabel() + "\" stay in this section.", new Runnable() {
-                                @Override public void run() {
-                                    if (it.key.equals(openFolder)) openFolder = null;
-                                    store.removeFolder(it);
-                                    store.save();
-                                    rebuildGrid(null);
-                                    focusFirstTile();
-                                }
-                            });
-                }
-            });
-        }
+        m.add("Launcher settings…", new Runnable() {
+            @Override public void run() { showLauncherMenu(); }
+        });
         m.show();
     }
 
@@ -1118,15 +1314,18 @@ public class MainActivity extends Activity implements Flyout.Host {
         m.show();
     }
 
+    /** Move a tile to any section; the status bar is one of them. */
     private void moveToSection(final Item it) {
         Dialogs.Menu m = new Dialogs.Menu(this, "Move to section");
-        for (final Section s : store.sectionsIn(it.group)) {
+        for (final Section s : store.sections) {
             if (s.id.equals(it.section) && it.folder == null) continue;
-            m.add(s.name.isEmpty() ? "Main" : s.name, new Runnable() {
+            String name = Store.STATUS.equals(s.id) ? "Status bar" : s.group + " · " + (s.name.isEmpty() ? "Main" : s.name);
+            m.add(name, new Runnable() {
                 @Override public void run() {
                     store.moveItem(it, s);
                     store.save();
-                    rebuildGrid(it.key);
+                    rebuildGrid(null);
+                    focusFirstTile();
                 }
             });
         }
@@ -1150,7 +1349,52 @@ public class MainActivity extends Activity implements Flyout.Host {
     }
 
     private void showIconMenu(final Item it) {
-        Dialogs.Menu m = new Dialogs.Menu(this, "Icon");
+        Dialogs.Menu m = new Dialogs.Menu(this, "Icon").rebuild(new Runnable() {
+            @Override public void run() { showIconMenu(it); }
+        });
+        final String[] shapeNames = {"section default", "square", "circle"};
+        m.add("Shape: " + shapeNames[it.shape], new Runnable() {
+            @Override public void run() {
+                Dialogs.Menu sm = new Dialogs.Menu(MainActivity.this, "Shape");
+                for (int i = 0; i < shapeNames.length; i++) {
+                    final int idx = i;
+                    sm.add(shapeNames[i] + (idx == it.shape ? "  ✓" : ""), new Runnable() {
+                        @Override public void run() {
+                            it.shape = idx;
+                            store.save();
+                            rebuildGrid(it.key);
+                        }
+                    });
+                }
+                sm.show();
+            }
+        });
+        m.add("Icon size: " + it.iconScale + "%…", new Runnable() {
+            @Override public void run() {
+                Dialogs.Menu zm = new Dialogs.Menu(MainActivity.this, "Icon size");
+                for (final int pct : new int[]{25, 50, 75, 100, 125, 150, 175, 200}) {
+                    zm.add(pct + "%" + (pct == it.iconScale ? "  ✓" : ""), new Runnable() {
+                        @Override public void run() {
+                            it.iconScale = pct;
+                            store.save();
+                            rebuildGrid(it.key);
+                        }
+                    });
+                }
+                zm.show();
+            }
+        });
+        m.sep();
+        if (it.type == Item.SHORTCUT) {
+            m.add("Shortcut arrow: " + (it.noArrow ? "hidden" : "shown"), new Runnable() {
+                @Override public void run() {
+                    it.noArrow = !it.noArrow;
+                    store.save();
+                    rebuildGrid(it.key);
+                }
+            });
+            m.sep();
+        }
         m.add("Style (banner / square / round)…", new Runnable() {
             @Override public void run() { iconStyle(it); }
         });
@@ -1161,12 +1405,8 @@ public class MainActivity extends Activity implements Flyout.Host {
         m.add("Browse for image…", new Runnable() {
             @Override public void run() {
                 pendingIconKey = it.key;
-                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
-                try {
-                    startActivityForResult(i, REQ_PICK_ICON);
-                } catch (ActivityNotFoundException e) {
-                    Dialogs.toast(MainActivity.this, "No file picker on this device. Use the file path option.");
-                }
+                startActivityForResult(new Intent(MainActivity.this, FileBrowserActivity.class)
+                        .putExtra(FileBrowserActivity.EXTRA_MIME, "image/"), REQ_EXPLORER_ICON);
             }
         });
         m.add("Emoji…", new Runnable() {
@@ -1176,7 +1416,7 @@ public class MainActivity extends Activity implements Flyout.Host {
                         s = s.trim();
                         if (s.isEmpty()) return;
                         if (s.length() > 12) s = s.substring(0, 12);
-                        applyCustomIcon(it, Apps.textBitmap(s), false);
+                        applyText(it, s);
                     }
                 });
             }
@@ -1184,10 +1424,35 @@ public class MainActivity extends Activity implements Flyout.Host {
         m.add("Icon from another app…", new Runnable() {
             @Override public void run() { pickAppIcon(it, false); }
         });
-        m.add("Banner from another app…", new Runnable() {
-            @Override public void run() { pickAppIcon(it, true); }
-        });
-        if (it.customIcon != null) {
+        if (it.type == Item.BUILTIN) {
+            m.add("Icon colour…", new Runnable() {
+                @Override public void run() {
+                    Dialogs.colors(MainActivity.this, "Icon colour", it.tint, new Dialogs.ColorCb() {
+                        @Override public void on(int color) {
+                            int c = (color == 0 || color == Dialogs.TRANSPARENT_TILE) ? 0 : color;
+                            it.tint = c;
+                            store.save();
+                            rebuildGrid(it.key);
+                        }
+                    });
+                }
+            });
+        }
+        if (it.iconText != null || it.iconBuiltin != null) {
+            m.add("Text colour…", new Runnable() {
+                @Override public void run() {
+                    Dialogs.colors(MainActivity.this, "Text colour", it.iconTextColor, new Dialogs.ColorCb() {
+                        @Override public void on(int color) {
+                            it.iconTextColor = (color == 0 || color == Dialogs.TRANSPARENT_TILE) ? 0xFFFFFFFF : color;
+                            store.save();
+                            Apps.clearCache();
+                            rebuildGrid(it.key);
+                        }
+                    });
+                }
+            });
+        }
+        if (it.customIcon != null || it.iconText != null) {
             m.sep();
             m.add("Use the original icon", new Runnable() {
                 @Override public void run() {
@@ -1198,6 +1463,18 @@ public class MainActivity extends Activity implements Flyout.Host {
             });
         }
         m.show();
+    }
+
+    private void applyText(Item it, String text) {
+        Apps.deleteCustomIcon(this, it);
+        if (text.startsWith("bi:")) {
+            it.iconBuiltin = text.substring(3);
+        } else {
+            it.iconText = text;
+        }
+        store.save();
+        Apps.clearCache();
+        rebuildGrid(it.key);
     }
 
     private void applyCustomIcon(Item it, Bitmap bmp, boolean banner) {
@@ -1340,14 +1617,21 @@ public class MainActivity extends Activity implements Flyout.Host {
     // ------------------------------------------------------------------ shortcuts
 
     /** Apps that offer to create shortcuts (ACTION_CREATE_SHORTCUT): pick one, it returns a shortcut we add as a tile. */
+    /** Add a shortcut: the launcher's own file browser, the apps that offer shortcuts, and an installed app's shortcuts. */
     private void pickShortcutCreator() {
         final PackageManager pm = getPackageManager();
+        Dialogs.Menu m = new Dialogs.Menu(this, "Add shortcut");
+        m.add("File browser (folder shortcut)…", new Runnable() {
+            @Override public void run() {
+                startActivityForResult(new Intent(MainActivity.this, FileBrowserActivity.class)
+                        .putExtra(FileBrowserActivity.EXTRA_FOLDER_MODE, true), REQ_EXPLORER_SC);
+            }
+        });
+        m.add("Shortcuts from an installed app…", new Runnable() {
+            @Override public void run() { pickAppForShortcuts(); }
+        });
         List<ResolveInfo> l = pm.queryIntentActivities(new Intent(Intent.ACTION_CREATE_SHORTCUT), 0);
-        if (l.isEmpty()) {
-            Dialogs.toast(this, "No app on this device offers to create shortcuts");
-            return;
-        }
-        Dialogs.Menu m = new Dialogs.Menu(this, "Add shortcut from…");
+        if (!l.isEmpty()) m.sep();
         for (ResolveInfo ri : l) {
             final ComponentName cn = new ComponentName(ri.activityInfo.packageName, ri.activityInfo.name);
             m.addIcon(String.valueOf(ri.loadLabel(pm)), ri.loadIcon(pm), new Runnable() {
@@ -1422,7 +1706,8 @@ public class MainActivity extends Activity implements Flyout.Host {
         String simple = ai.name.substring(ai.name.lastIndexOf('.') + 1);
         String name = label.isEmpty() || label.equals(app.displayLabel()) ? app.displayLabel() + " · " + simple : label;
         Intent i = new Intent().setComponent(new ComponentName(ai.packageName, ai.name));
-        Section into = store.section(app.section);
+        Section into = pendingInto != null ? pendingInto : store.section(app.section);
+        pendingInto = null;
         boolean ok = Apps.addLegacyShortcut(this, store, i, name, ai.loadIcon(pm), into);
         Dialogs.toast(this, ok ? "Added \"" + name + "\" to " + into.group : "That tile already exists");
         if (ok) refreshAll(focusedKey());
@@ -1454,7 +1739,8 @@ public class MainActivity extends Activity implements Flyout.Host {
                 CharSequence l = si.getShortLabel();
                 m.add(l != null ? l.toString() : si.getId(), new Runnable() {
                     @Override public void run() {
-                        Section into = store.section(it.section);
+                        Section into = pendingInto != null ? pendingInto : store.section(it.section);
+                        pendingInto = null;
                         boolean ok = Apps.addShortcut(MainActivity.this, store, si, into);
                         Dialogs.toast(MainActivity.this, ok ? "Added to " + into.group : "Already added");
                         if (ok) refreshAll(focusedKey());
@@ -1675,27 +1961,123 @@ public class MainActivity extends Activity implements Flyout.Host {
                         @Override public void run() { showSectionMenu(s); }
                     });
         }
+        sm.add("Status bar", new Runnable() {
+            @Override public void run() { showSectionMenu(store.statusSection()); }
+        });
         sm.show();
     }
 
     private void showSectionMenu(final Section s) {
-        Dialogs.Menu m = new Dialogs.Menu(this, s.name.isEmpty() ? "Section" : s.name);
-        m.add("Rename", new Runnable() {
+        final boolean status = Store.STATUS.equals(s.id);
+        Dialogs.Menu m = new Dialogs.Menu(this, s.name.isEmpty() ? "Section" : s.name).rebuild(new Runnable() {
+            @Override public void run() { showSectionMenu(s); }
+        });
+        if (!status) {
+            m.add("Rename", new Runnable() {
+                @Override public void run() {
+                    Dialogs.input(MainActivity.this, "Rename section", s.name, new Dialogs.TextCb() {
+                        @Override public void on(String n) {
+                            s.name = n.trim();
+                            store.save();
+                            rebuildGrid("sec:" + s.id);
+                        }
+                    });
+                }
+            });
+            m.add("Section title: " + (s.showTitle ? "shown" : "hidden"), new Runnable() {
+                @Override public void run() {
+                    s.showTitle = !s.showTitle;
+                    s.titleSet = true;
+                    store.save();
+                    rebuildGrid(null);
+                    focusFirstTile();
+                }
+            });
+            m.add("App titles: " + (s.showLabels ? "shown" : "hidden"), new Runnable() {
+                @Override public void run() {
+                    s.showLabels = !s.showLabels;
+                    store.save();
+                    rebuildGrid(null);
+                    focusFirstTile();
+                }
+            });
+        }
+        m.add("Appearance…", new Runnable() {
+            @Override public void run() { showSectionAppearance(s); }
+        });
+        m.sep();
+        m.add("Add spacer", new Runnable() {
             @Override public void run() {
-                Dialogs.input(MainActivity.this, "Rename section", s.name, new Dialogs.TextCb() {
-                    @Override public void on(String n) {
-                        s.name = n.trim();
-                        store.save();
-                        rebuildGrid("sec:" + s.id);
+                Item sp = store.addSpacer(s);
+                store.save();
+                rebuildGrid(sp.key);
+            }
+        });
+        m.add("Add widget", new Runnable() {
+            @Override public void run() { addWidget(s); }
+        });
+        m.add("New folder", new Runnable() {
+            @Override public void run() { newFolder(s); }
+        });
+        m.add("Add shortcut from an app…", new Runnable() {
+            @Override public void run() {
+                pendingInto = s;
+                pickShortcutCreator();
+            }
+        });
+        m.add("Group settings…", new Runnable() {
+            @Override public void run() { showGroupMenu(status ? currentGroup : s.group); }
+        });
+        if (!status) {
+            m.sep();
+            m.add("Move up", new Runnable() {
+                @Override public void run() {
+                    store.shiftSection(s, -1);
+                    store.save();
+                    rebuildGrid("sec:" + s.id);
+                }
+            });
+            m.add("Move down", new Runnable() {
+                @Override public void run() {
+                    store.shiftSection(s, 1);
+                    store.save();
+                    rebuildGrid("sec:" + s.id);
+                }
+            });
+            if (store.sectionsIn(s.group).size() <= 1) {
+                m.add("Delete section (a tab keeps at least one)", new Runnable() {
+                    @Override public void run() {
+                        Dialogs.toast(MainActivity.this, "Add another section first, or delete the whole tab from its long-press menu");
+                    }
+                });
+            } else {
+                m.addClose("Delete section", new Runnable() {
+                    @Override public void run() {
+                        Dialogs.confirm(MainActivity.this, "Delete section", "Its tiles move to another section in this group.", new Runnable() {
+                            @Override public void run() {
+                                for (int id : store.removeSection(s)) releaseWidget(id);
+                                store.save();
+                                refreshAll(null);
+                            }
+                        });
                     }
                 });
             }
+        }
+        m.show();
+    }
+
+    /** A section's look: tiles per row, shape, corner radius, tile colour, alignment. */
+    private void showSectionAppearance(final Section s) {
+        Dialogs.Menu m = new Dialogs.Menu(this, "Appearance").rebuild(new Runnable() {
+            @Override public void run() { showSectionAppearance(s); }
         });
         m.add("Tiles per row (" + s.cols + ")…", new Runnable() {
             @Override public void run() {
                 Dialogs.Menu cm = new Dialogs.Menu(MainActivity.this, "Tiles per row");
-                for (final int n : COL_CHOICES) {
-                    cm.add(n + (n == s.cols ? "  ✓" : "") + (n <= 4 ? "  (large)" : ""), new Runnable() {
+                for (int n0 = 1; n0 <= 20; n0++) {
+                    final int n = n0;
+                    cm.add(n + (n == s.cols ? "  ✓" : ""), new Runnable() {
                         @Override public void run() {
                             s.cols = n;
                             store.save();
@@ -1706,66 +2088,67 @@ public class MainActivity extends Activity implements Flyout.Host {
                 cm.show();
             }
         });
-        m.add("Section title: " + (s.showTitle ? "shown" : "hidden"), new Runnable() {
+        m.add("Tile shape: " + (s.round ? "circle" : "square"), new Runnable() {
             @Override public void run() {
-                s.showTitle = !s.showTitle;
-                store.save();
-                rebuildGrid(null);
-                focusFirstTile();
-            }
-        });
-        m.add("App titles: " + (s.showLabels ? "shown" : "hidden"), new Runnable() {
-            @Override public void run() {
-                s.showLabels = !s.showLabels;
-                store.save();
-                rebuildGrid(null);
-                focusFirstTile();
-            }
-        });
-        m.sep();
-        m.add("Add widget", new Runnable() {
-            @Override public void run() { addWidget(s); }
-        });
-        m.add("New folder", new Runnable() {
-            @Override public void run() { newFolder(s); }
-        });
-        m.sep();
-        m.add("Move up", new Runnable() {
-            @Override public void run() {
-                store.shiftSection(s, -1);
+                s.round = !s.round;
                 store.save();
                 rebuildGrid("sec:" + s.id);
             }
         });
-        m.add("Move down", new Runnable() {
+        m.add("Corner radius: " + (s.radius < 0 ? "default" : s.radius + " dp") + "…", new Runnable() {
             @Override public void run() {
-                store.shiftSection(s, 1);
-                store.save();
-                rebuildGrid("sec:" + s.id);
+                Dialogs.Menu rm = new Dialogs.Menu(MainActivity.this, "Corner radius");
+                for (final int r : new int[]{-1, 0, 4, 8, 10, 14, 20, 28}) {
+                    rm.add((r < 0 ? "default" : r + " dp") + (r == s.radius ? "  ✓" : ""), new Runnable() {
+                        @Override public void run() {
+                            s.radius = r;
+                            store.save();
+                            rebuildGrid("sec:" + s.id);
+                        }
+                    });
+                }
+                rm.show();
             }
         });
-        if (store.sectionsIn(s.group).size() <= 1) {
-            m.add("Delete section (a tab keeps at least one)", new Runnable() {
-                @Override public void run() {
-                    Dialogs.toast(MainActivity.this, "Add another section first, or delete the whole tab from its long-press menu");
+        m.add("Tile colour: " + (s.cardColor == 0 ? "Auto" : "set") + "…", new Runnable() {
+            @Override public void run() {
+                Dialogs.colors(MainActivity.this, "Tile colour (section)", s.cardColor, new Dialogs.ColorCb() {
+                    @Override public void on(int color) {
+                        s.cardColor = color;
+                        store.save();
+                        rebuildGrid("sec:" + s.id);
+                    }
+                });
+            }
+        });
+        m.add("Section background: " + (s.bgColor == 0 ? "none" : "colour") + "…", new Runnable() {
+            @Override public void run() {
+                Dialogs.colors(MainActivity.this, "Section background", s.bgColor, new Dialogs.ColorCb() {
+                    @Override public void on(int color) {
+                        s.bgColor = (color == 0 || color == Dialogs.TRANSPARENT_TILE) ? 0 : color;
+                        store.save();
+                        rebuildGrid("sec:" + s.id);
+                    }
+                });
+            }
+        });
+        final String[] alignNames = {"Left", "Centre", "Right"};
+        m.add("Alignment: " + alignNames[s.align] + "…", new Runnable() {
+            @Override public void run() {
+                Dialogs.Menu am = new Dialogs.Menu(MainActivity.this, "Alignment");
+                for (int i = 0; i < alignNames.length; i++) {
+                    final int idx = i;
+                    am.add(alignNames[i] + (idx == s.align ? "  ✓" : ""), new Runnable() {
+                        @Override public void run() {
+                            s.align = idx;
+                            store.save();
+                            rebuildGrid("sec:" + s.id);
+                        }
+                    });
                 }
-            });
-        } else {
-            m.add("Delete section", new Runnable() {
-                @Override public void run() {
-                    Dialogs.confirm(MainActivity.this, "Delete section",
-                            "Its tiles move to another section in this group.", new Runnable() {
-                                @Override public void run() {
-                                    for (int id : store.removeSection(s)) {
-                                        releaseWidget(id);
-                                    }
-                                    store.save();
-                                    refreshAll(null);
-                                }
-                            });
-                }
-            });
-        }
+                am.show();
+            }
+        });
         m.show();
     }
 
@@ -1789,47 +2172,57 @@ public class MainActivity extends Activity implements Flyout.Host {
 
     // ------------------------------------------------------------------ launcher menu
 
+    private void pickAppForShortcuts() {
+        List<Item> apps = new ArrayList<>();
+        for (Item i : store.items) if (i.type == Item.APP) apps.add(i);
+        Collections.sort(apps, new java.util.Comparator<Item>() {
+            @Override public int compare(Item a, Item b) {
+                return a.displayLabel().compareToIgnoreCase(b.displayLabel());
+            }
+        });
+        Dialogs.Menu m = new Dialogs.Menu(this, "Shortcuts for…");
+        for (final Item a : apps) {
+            m.addIcon(a.displayLabel(), Apps.rawDrawable(this, a, false), new Runnable() {
+                @Override public void run() { showShortcutsMenu(a); }
+            });
+        }
+        m.show();
+    }
+
+    /** Applies a look change without closing the menu: the palette and background update, tiles and tabs rebuild. */
+    private void applyLook() {
+        Theme.apply(store);
+        background.apply(store);
+        if (flyout.showing("Background")) showBackgroundMenu();
+        refreshAll(focusedKey());
+    }
+
+    /** Other apps can open the launcher's menus: LAUNCHER_SETTINGS, NOTIFICATIONS, SYSTEM_SETTINGS. */
+    private void handleIntent(Intent i) {
+        if (i == null || i.getAction() == null) return;
+        String a = i.getAction();
+        if (ACTION_LAUNCHER_SETTINGS.equals(a)) {
+            showLauncherMenu();
+        } else if (ACTION_NOTIFICATIONS.equals(a)) {
+            if (!panel.isShown()) togglePanel();
+        } else if (ACTION_SYSTEM_SETTINGS.equals(a)) {
+            HeaderView.openSettings(this);
+        }
+    }
+
     private void showLauncherMenu() {
         Dialogs.Menu m = new Dialogs.Menu(this, "Launcher");
+        m.add("System settings…", new Runnable() {
+            @Override public void run() { HeaderView.openSettings(MainActivity.this); }
+        });
         m.add("New group", new Runnable() {
             @Override public void run() { newGroup(); }
         });
         m.add("New section", new Runnable() {
             @Override public void run() { newSection(currentGroup); }
         });
-        m.add("New folder", new Runnable() {
-            @Override public void run() {
-                withSection("New folder in…", new SectionCb() {
-                    @Override public void on(Section s) { newFolder(s); }
-                });
-            }
-        });
-        m.add("Add shortcut from an app…", new Runnable() {
-            @Override public void run() { pickShortcutCreator(); }
-        });
-        m.add("Add widget", new Runnable() {
-            @Override public void run() {
-                withSection("Add widget to…", new SectionCb() {
-                    @Override public void on(Section s) { addWidget(s); }
-                });
-            }
-        });
         m.sep();
-        m.add(store.showHidden ? "Hide hidden tiles" : "Show hidden tiles", new Runnable() {
-            @Override public void run() {
-                store.showHidden = !store.showHidden;
-                store.save();
-                rebuildGrid(null);
-                focusFirstTile();
-            }
-        });
-        m.add("Sections in this tab…", new Runnable() {
-            @Override public void run() { showSectionsList(currentGroup); }
-        });
         m.sep();
-        m.add("Notification popups…", new Runnable() {
-            @Override public void run() { showPopupsMenu(); }
-        });
         m.add("Appearance…", new Runnable() {
             @Override public void run() { showAppearanceMenu(); }
         });
@@ -1845,6 +2238,14 @@ public class MainActivity extends Activity implements Flyout.Host {
         m.add("Background…", new Runnable() {
             @Override public void run() { showBackgroundMenu(); }
         });
+        m.add(store.showHidden ? "Hide hidden tiles" : "Show hidden tiles", new Runnable() {
+            @Override public void run() {
+                store.showHidden = !store.showHidden;
+                store.save();
+                rebuildGrid(null);
+                focusFirstTile();
+            }
+        });
         m.add("Colours…", new Runnable() {
             @Override public void run() { showColoursMenu(); }
         });
@@ -1852,20 +2253,6 @@ public class MainActivity extends Activity implements Flyout.Host {
             @Override public void run() { showRadiusMenu(); }
         });
         m.sep();
-        m.add("Time and date in the header: " + (store.showClock ? "shown" : "hidden"), new Runnable() {
-            @Override public void run() {
-                store.showClock = !store.showClock;
-                store.save();
-                header.setClockVisible(store.showClock);
-            }
-        });
-        m.add("Network / VPN / Bluetooth icons: " + (store.showStatus ? "shown" : "hidden"), new Runnable() {
-            @Override public void run() {
-                store.showStatus = !store.showStatus;
-                store.save();
-                header.setStatusVisible(store.showStatus);
-            }
-        });
         m.add("Header scrolls with content: " + (store.hideHeader ? "on" : "off"), new Runnable() {
             @Override public void run() {
                 store.hideHeader = !store.hideHeader;
@@ -1885,7 +2272,7 @@ public class MainActivity extends Activity implements Flyout.Host {
                     @Override public void on(int color) {
                         setter.set((color == 0 || color == Dialogs.TRANSPARENT_TILE) ? 0 : color);
                         store.save();
-                        recreate(); // rebuild every view with the new colours
+                        applyLook();
                     }
                 });
             }
@@ -2006,6 +2393,9 @@ public class MainActivity extends Activity implements Flyout.Host {
                 });
             }
         });
+        m.add("Notification popups…", new Runnable() {
+            @Override public void run() { showPopupsMenu(); }
+        });
         m.add("Recents tracking: " + (RecentsService.running ? "on" : "off"), new Runnable() {
             @Override public void run() { enableRecentsTracking(); }
         });
@@ -2076,6 +2466,9 @@ public class MainActivity extends Activity implements Flyout.Host {
             @Override public void run() { randomPhoto(); }
         });
         m.sep();
+        if (store.bgCredit != null) m.add(store.bgCredit, new Runnable() {
+            @Override public void run() { }
+        });
         m.add("Solid colour…", new Runnable() {
             @Override public void run() {
                 Dialogs.colors(MainActivity.this, "Background colour", store.bgType == 1 ? store.bgColor : 0, new Dialogs.ColorCb() {
@@ -2088,7 +2481,7 @@ public class MainActivity extends Activity implements Flyout.Host {
                         }
                         store.bgSeed = 0;
                         store.save();
-                        recreate(); // the Auto theme follows the background
+                        applyLook();
                     }
                 });
             }
@@ -2114,7 +2507,7 @@ public class MainActivity extends Activity implements Flyout.Host {
                         @Override public void run() {
                             store.bgDim = d;
                             store.save();
-                            recreate();
+                            applyLook();
                         }
                     });
                 }
@@ -2127,13 +2520,37 @@ public class MainActivity extends Activity implements Flyout.Host {
                 store.bgType = 0;
                 store.bgSeed = 0;
                 store.save();
-                recreate();
+                applyLook();
             }
         });
         m.show();
     }
 
     /** Random photo from Lorem Picsum, which serves Unsplash photos (no API key needed). */
+    private String pendingCredit;
+
+    /** Looks up who took the photo behind a Lorem Picsum (Unsplash) URL: "Photo by <author> · <link>". */
+    private String fetchCredit(String url) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("/id/(\\d+)/").matcher(url);
+        if (!m.find()) return null;
+        try {
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection)
+                    new java.net.URL("https://picsum.photos/id/" + m.group(1) + "/info").openConnection();
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(10000);
+            java.io.InputStream in = c.getInputStream();
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            in.close();
+            org.json.JSONObject j = new org.json.JSONObject(bo.toString("UTF-8"));
+            return "Photo by " + j.optString("author", "unknown") + " · " + j.optString("url", "unsplash.com");
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private void randomPhoto() {
         importBackground(2, new Source() {
             @Override public InputStream open() throws IOException {
@@ -2145,6 +2562,7 @@ public class MainActivity extends Activity implements Flyout.Host {
                 c.setRequestProperty("User-Agent", "TVLauncher");
                 int code = c.getResponseCode();
                 if (code != 200) throw new IOException("server returned " + code);
+                pendingCredit = fetchCredit(c.getURL().toString());
                 return c.getInputStream();
             }
         });
@@ -2195,13 +2613,8 @@ public class MainActivity extends Activity implements Flyout.Host {
 
     private void browseBackground(int type) {
         pendingBgType = type;
-        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType(type == 2 ? "image/*" : "video/*");
-        try {
-            startActivityForResult(i, REQ_PICK_BG);
-        } catch (ActivityNotFoundException e) {
-            Dialogs.toast(this, "No file picker on this device. Use the file path option.");
-        }
+        startActivityForResult(new Intent(this, FileBrowserActivity.class)
+                .putExtra(FileBrowserActivity.EXTRA_MIME, type == 2 ? "image/" : "video/"), REQ_EXPLORER_BG);
     }
 
     private void deleteBackgroundFile() {
@@ -2270,8 +2683,10 @@ public class MainActivity extends Activity implements Flyout.Host {
                         store.bgFile = dest.getName();
                         store.bgSeed = fpal != null ? fpal[0] : 0;
                         store.bgLuma = fpal != null ? fpal[1] : 0;
+                        store.bgCredit = pendingCredit;
+                        pendingCredit = null;
                         store.save();
-                        recreate(); // rebuild with the new background and its matching theme
+                        applyLook();
                     }
                 });
             }
@@ -2391,6 +2806,9 @@ public class MainActivity extends Activity implements Flyout.Host {
         m.add("Resize & scale…", new Runnable() {
             @Override public void run() { showWidgetSizer(s, id); }
         });
+        m.add("Shape: " + shapeLabel(s.widgetShape.containsKey(id) ? s.widgetShape.get(id) : 0), new Runnable() {
+            @Override public void run() { showWidgetShape(s, id); }
+        });
         m.add("Background colour…", new Runnable() {
             @Override public void run() {
                 Dialogs.colors(MainActivity.this, "Widget background", s.widgetBg.containsKey(id) ? s.widgetBg.get(id) : 0, new Dialogs.ColorCb() {
@@ -2406,7 +2824,7 @@ public class MainActivity extends Activity implements Flyout.Host {
         m.add("Move (reorder)", new Runnable() {
             @Override public void run() { startWidgetMove(id); }
         });
-        if (store.sectionsIn(s.group).size() > 1) {
+        if (store.sections.size() > 1) {
             m.add("Move to section…", new Runnable() {
                 @Override public void run() { moveWidgetToSection(s, id); }
             });
@@ -2424,6 +2842,26 @@ public class MainActivity extends Activity implements Flyout.Host {
         m.show();
     }
 
+    private String shapeLabel(int shape) {
+        return shape == 1 ? "square" : shape == 2 ? "circle" : "section default";
+    }
+
+    private void showWidgetShape(final Section s, final int id) {
+        Dialogs.Menu m = new Dialogs.Menu(this, "Widget shape");
+        for (final int shape : new int[]{0, 1, 2}) {
+            int cur = s.widgetShape.containsKey(id) ? s.widgetShape.get(id) : 0;
+            m.add(shapeLabel(shape) + (shape == cur ? "  ✓" : ""), new Runnable() {
+                @Override public void run() {
+                    if (shape == 0) s.widgetShape.remove(id);
+                    else s.widgetShape.put(id, shape);
+                    store.save();
+                    rebuildGrid("wid:" + id);
+                }
+            });
+        }
+        m.show();
+    }
+
     // -- resize & scale: Width / Height / Scale steppers, applied live behind the flyout
 
     private int effectiveScalePct(Section s, int id, AppWidgetProviderInfo info) {
@@ -2435,7 +2873,8 @@ public class MainActivity extends Activity implements Flyout.Host {
 
     private void stepSpan(Section s, int id, AppWidgetProviderInfo info, int dc, int dr) {
         int[] sp = widgetSpan(s, id, info);
-        s.widgetSize.put(id, new int[]{0, Math.max(1, Math.min(s.cols, sp[0] + dc)), Math.max(1, Math.min(6, sp[1] + dr))});
+        int rmax = Store.STATUS.equals(s.id) ? 99 : 6;
+        s.widgetSize.put(id, new int[]{0, Math.max(1, Math.min(s.cols, sp[0] + dc)), Math.max(1, Math.min(rmax, sp[1] + dr))});
         store.save();
         rebuildGrid(null);
     }
@@ -2443,7 +2882,7 @@ public class MainActivity extends Activity implements Flyout.Host {
     private void stepScale(Section s, int id, AppWidgetProviderInfo info, int dir) {
         Integer manual = s.widgetScale.get(id);
         int cur = manual != null && manual > 0 ? manual : effectiveScalePct(s, id, info);
-        int next = dir > 0 ? Math.min(100, cur + 5) : Math.max(50, cur - 5);
+        int next = dir > 0 ? Math.min(200, cur + 5) : Math.max(50, cur - 5);
         s.widgetScale.put(id, next);
         store.save();
         rebuildGrid(null);
@@ -2567,12 +3006,14 @@ public class MainActivity extends Activity implements Flyout.Host {
     }
 
     private void moveWidgetToSection(final Section from, final int id) {
-        Dialogs.Menu m = new Dialogs.Menu(this, "Move widget to");
-        for (final Section to : store.sectionsIn(from.group)) {
+        Dialogs.Menu m = new Dialogs.Menu(this, "Move to section");
+        for (final Section to : store.sections) {
             if (to == from) continue;
-            m.add(to.name.isEmpty() ? "Main" : to.name, new Runnable() {
+            String name = Store.STATUS.equals(to.id) ? "Status bar" : to.group + " · " + (to.name.isEmpty() ? "Main" : to.name);
+            m.add(name, new Runnable() {
                 @Override public void run() {
                     from.widgets.remove(Integer.valueOf(id));
+                    from.order.remove("w:" + id);
                     to.widgets.add(id);
                     to.order.add(0, "w:" + id);
                     int[] sz = from.widgetSize.remove(id);
@@ -2608,6 +3049,13 @@ public class MainActivity extends Activity implements Flyout.Host {
         PackageManager pm = getPackageManager();
         Dialogs.Menu m = new Dialogs.Menu(this, "Add widget");
         int count = 0;
+        for (final Item b : store.items) { // the built-in tiles (network, recents, ...) can go in any section
+            if (b.type != Item.BUILTIN) continue;
+            m.addIcon(b.displayLabel() + "  (built-in tile)", Apps.builtinPreview(this, b.key), new Runnable() {
+                @Override public void run() { placeBuiltin(s, b); }
+            });
+            count++;
+        }
         for (final LiveTiles.Info li : LiveTiles.discover(this)) { // apps that push their own tiles (docs/live-tiles.md)
             Drawable ic = null;
             try {
@@ -2648,6 +3096,15 @@ public class MainActivity extends Activity implements Flyout.Host {
     }
 
     // ------------------------------------------------------------------ live tiles
+
+    private void placeBuiltin(Section s, Item b) {
+        b.section = s.id;
+        b.folder = null;
+        b.hidden = false;
+        if (!s.order.contains(b.key)) s.order.add(0, b.key);
+        store.save();
+        rebuildGrid(b.key);
+    }
 
     private LiveTiles.Info liveInfoFor(int tileId) {
         String comp = store.liveTiles.get(tileId);
@@ -2727,7 +3184,7 @@ public class MainActivity extends Activity implements Flyout.Host {
         int tm = UI.dp(this, 4);
         int wpx = cs * m[0] - 4 * tm, hpx = (rs - 1) * m[1] + m[3];
         Integer pct = s.widgetScale.get(id);
-        float scale = pct != null && pct > 0 ? Math.max(0.5f, Math.min(1f, pct / 100f)) : 1f;
+        float scale = pct != null && pct > 0 ? Math.max(0.5f, Math.min(2f, pct / 100f)) : 1f;
         int lw = Math.round(wpx / scale), lh = Math.round(hpx / scale);
         FrameLayout host = new FrameLayout(this);
         host.setPivotX(0f);
@@ -2735,7 +3192,7 @@ public class MainActivity extends Activity implements Flyout.Host {
         host.setScaleX(scale);
         host.setScaleY(scale);
         final Section sec = s;
-        WidgetFrame w = new WidgetFrame(this, UI.dp(this, store.tileRadius), new Runnable() {
+        WidgetFrame w = new WidgetFrame(this, tileRadiusPx(s, s.widgetShape.containsKey(id) ? s.widgetShape.get(id) : 0, cs * m[0] / 2), new Runnable() {
             @Override public void run() { liveCta(id); }
         }, new Runnable() {
             @Override public void run() { showWidgetMenu(sec, id); }
@@ -2939,9 +3396,24 @@ public class MainActivity extends Activity implements Flyout.Host {
             else abortWidget();
         } else if (req == REQ_CREATE_SC) {
             if (res == RESULT_OK && data != null) {
-                boolean ok = Apps.addFromShortcutIntent(this, store, data, null);
+                boolean ok = Apps.addFromShortcutIntent(this, store, data, pendingInto);
+                pendingInto = null;
                 Dialogs.toast(this, ok ? "Shortcut added to " + store.landingGroup() : "That app didn't return a new shortcut");
                 if (ok) refreshAll(focusedKey());
+            }
+        } else if (req == REQ_EXPLORER_BG) {
+            String p = res == RESULT_OK && data != null ? data.getStringExtra(FileBrowserActivity.EXTRA_PATH) : null;
+            if (p != null) importPath(pendingBgType, p);
+        } else if (req == REQ_EXPLORER_ICON) {
+            String p = res == RESULT_OK && data != null ? data.getStringExtra(FileBrowserActivity.EXTRA_PATH) : null;
+            if (p != null && pendingIconKey != null) importIconPath(pendingIconKey, p);
+        } else if (req == REQ_EXPLORER_SC) {
+            String p = res == RESULT_OK && data != null ? data.getStringExtra(FileBrowserActivity.EXTRA_PATH) : null;
+            if (p != null) {
+                Intent target = new Intent(this, FileBrowserActivity.class).putExtra(FileBrowserActivity.EXTRA_START, p);
+                Section into = pendingInto != null ? pendingInto : store.landingSection();
+                pendingInto = null;
+                if (Apps.addLegacyShortcut(this, store, target, new File(p).getName(), null, into)) refreshAll(focusedKey());
             }
         } else if (req == REQ_PICK_ICON) {
             if (res == RESULT_OK && data != null && data.getData() != null && pendingIconKey != null) {

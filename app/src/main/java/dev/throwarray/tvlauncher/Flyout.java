@@ -15,9 +15,12 @@ import java.util.Deque;
 import java.util.List;
 
 /**
- * Right-edge flyout used for every menu. It keeps a navigation stack: opening a submenu from a row pushes the menu
- * you came from, Back pops to it, and re-showing a menu with the same title (after a value changed) refreshes it in
- * place without closing it or moving your selection. Focus is trapped while open (via Host) and handed back on close.
+ * Right-edge flyout used for every menu, with a navigation stack.
+ * - A row in a menu that can refresh (it has a rebuild callback) stays open: the action runs and the menu re-creates
+ *   itself, so labels show the new values and focus stays where it was.
+ * - A "close" row closes the whole menu when used (it is for actions that finish the job, like App info or Delete).
+ * - Any other row in a menu without a rebuild is a picker: after its action it returns to the menu it came from.
+ * - Back goes up one level; at the top it closes.
  */
 final class Flyout extends LinearLayout {
     interface Host {
@@ -30,10 +33,11 @@ final class Flyout extends LinearLayout {
         List<String> names;
         List<Runnable> acts;
         List<Drawable> icons;
+        List<Boolean> closes;
         View view;
-        Runnable rebuild;     // re-creates this page (so Back shows fresh values)
-        Runnable onDismiss;   // runs when this page is closed or backed out of
-        int focusIndex = -1;  // row that opened a deeper page
+        Runnable rebuild;
+        Runnable onDismiss;
+        int focusIndex = -1;
     }
 
     private final Host host;
@@ -42,7 +46,7 @@ final class Flyout extends LinearLayout {
     private final LinearLayout list;
     private final Deque<Page> stack = new ArrayDeque<>();
     private Page current;
-    private Page navigating;      // page whose row action is running right now
+    private Page navigating;
     private Runnable pendingDismiss;
     private boolean backing;
     private int serial;
@@ -76,32 +80,40 @@ final class Flyout extends LinearLayout {
         setVisibility(GONE);
     }
 
-    /** Runs once when the page shown next is closed (or backed out of), after focus has been handed back. */
+    /** Runs once when the page shown next is closed (or backed out of). */
     void setOnDismiss(Runnable r) {
         pendingDismiss = r;
+    }
+
+    /** True when the menu with this title is the one on screen. */
+    boolean showing(String t) {
+        return open && current != null && t.equals(current.title);
     }
 
     boolean isOpen() {
         return open;
     }
 
-    // ------------------------------------------------------------------ showing pages
-
     void show(String t, List<String> names, List<Runnable> acts) {
-        show(t, names, acts, null, null);
+        show(t, names, acts, null, null, null);
     }
 
     void show(String t, List<String> names, List<Runnable> acts, List<Drawable> icons) {
-        show(t, names, acts, icons, null);
+        show(t, names, acts, icons, null, null);
     }
 
     void show(String t, List<String> names, List<Runnable> acts, List<Drawable> icons, Runnable rebuild) {
+        show(t, names, acts, icons, rebuild, null);
+    }
+
+    void show(String t, List<String> names, List<Runnable> acts, List<Drawable> icons, Runnable rebuild, List<Boolean> closes) {
         Page p = new Page();
         p.title = t;
         p.names = names;
         p.acts = acts;
         p.icons = icons;
         p.rebuild = rebuild;
+        p.closes = closes;
         present(p);
     }
 
@@ -117,13 +129,13 @@ final class Flyout extends LinearLayout {
         p.onDismiss = pendingDismiss;
         pendingDismiss = null;
         if (backing) {
-            // popped back to a parent: replace what is shown, stack already adjusted
+            // popped back to a parent: replace what is shown, the stack is already adjusted
         } else if (navigating != null) {
             if (!navigating.title.equals(p.title)) {
-                stack.push(navigating); // deeper: remember where we came from
+                stack.push(navigating);
                 keepIndex = -1;
             } else if (p.onDismiss == null) {
-                p.onDismiss = navigating.onDismiss; // same menu refreshed after a change
+                p.onDismiss = navigating.onDismiss;
             }
         } else if (open && current != null) {
             if (!current.title.equals(p.title)) stack.push(current);
@@ -143,7 +155,7 @@ final class Flyout extends LinearLayout {
             list.addView(p.view);
         } else {
             for (int i = 0; i < p.names.size(); i++) {
-                if (p.acts.get(i) == null) { // separator
+                if (p.acts.get(i) == null) {
                     View line = new View(c);
                     line.setBackgroundColor(0x44FFFFFF);
                     LayoutParams sp = new LayoutParams(-1, UI.dp(c, 1));
@@ -163,8 +175,9 @@ final class Flyout extends LinearLayout {
                     row.setCompoundDrawablePadding(UI.dp(c, 12));
                 }
                 final Runnable a = p.acts.get(i);
+                final boolean cl = p.closes != null && i < p.closes.size() && p.closes.get(i);
                 row.setOnClickListener(new OnClickListener() {
-                    @Override public void onClick(View v) { runRow(a); }
+                    @Override public void onClick(View v) { runRow(a, cl); }
                 });
                 LayoutParams lp = new LayoutParams(-1, -2);
                 lp.bottomMargin = UI.dp(c, 6);
@@ -181,7 +194,7 @@ final class Flyout extends LinearLayout {
             open = true;
             setVisibility(VISIBLE);
             if (SystemClock.uptimeMillis() - closedAt < 400) {
-                setTranslationX(0); // reopened straight away (a refresh, or a submenu): don't slide again
+                setTranslationX(0);
             } else {
                 setTranslationX(UI.dp(getContext(), 380));
                 animate().translationX(0).setDuration(140).start();
@@ -200,20 +213,13 @@ final class Flyout extends LinearLayout {
         });
     }
 
-    // ------------------------------------------------------------------ navigating / closing
-
-    /**
-     * A row was chosen. A menu with a rebuild callback stays open: the action runs, and the menu is re-created so its
-     * labels show the new values. A picker without one closes and pops back to the menu it came from. A row that
-     * opened another page becomes a submenu.
-     */
-    private void runRow(Runnable a) {
+    private void runRow(Runnable a, boolean close) {
         Page saved = current;
         int before = serial;
         View f = list.getFocusedChild();
         keepIndex = f == null ? -1 : list.indexOfChild(f);
         if (saved != null) saved.focusIndex = keepIndex;
-        boolean stay = saved != null && saved.rebuild != null;
+        boolean stay = !close && saved != null && saved.rebuild != null;
         navigating = saved;
         if (!stay) hide();
         try {
@@ -227,7 +233,7 @@ final class Flyout extends LinearLayout {
             saved.rebuild.run();
             return;
         }
-        if (!stack.isEmpty()) {
+        if (!close && !stack.isEmpty()) {
             popTo();
             return;
         }
@@ -236,7 +242,6 @@ final class Flyout extends LinearLayout {
         keepIndex = -1;
     }
 
-    /** Returns to the menu one level up, refreshed, opening the flyout if it was closed. */
     private void popTo() {
         Page leaving = current;
         if (leaving != null && leaving.onDismiss != null) {
@@ -282,7 +287,7 @@ final class Flyout extends LinearLayout {
         }
     }
 
-    /** Back: up one menu level, or close when at the top. */
+    /** Back: up one menu level, or close at the top. */
     void back() {
         if (!open) return;
         if (stack.isEmpty()) {

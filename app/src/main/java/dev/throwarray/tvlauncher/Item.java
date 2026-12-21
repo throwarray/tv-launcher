@@ -2,7 +2,7 @@ package dev.throwarray.tvlauncher;
 
 /** One tile on the home screen: an installed app or a shortcut. */
 final class Item {
-    static final int APP = 0, SHORTCUT = 1, FOLDER = 2;
+    static final int APP = 0, SHORTCUT = 1, FOLDER = 2, BUILTIN = 3, SPACER = 4; // SPACER: an empty stub of spanC x spanR cells // BUILTIN: network, VPN, Bluetooth, recents, notifications, settings
     static final int MODE_AUTO = 0, MODE_BANNER = 1, MODE_ICON = 2, MODE_ROUND = 3;
 
     String key;            // "app:pkg/cls" or "sc:..."
@@ -21,6 +21,13 @@ final class Item {
     boolean noTitle;       // folders: hide the title bar when opened
     boolean noArrow;       // shortcut tiles: hide the shortcut arrow overlay
     int iconMode = MODE_AUTO;
+    String iconText;       // emoji or short text drawn as the icon (null = not text)
+    int iconTextColor = 0xFFFFFFFF;
+    int spanC = 1, spanR = 1;
+    int tint;                  // built-in tiles: icon colour (0 = theme)
+    int shape;                 // 0 section default, 1 square, 2 circle
+    int iconScale = 100;       // icon size, percent
+    String iconBuiltin;        // a status icon used as this tile's icon  // spacer size, in grid cells
     String customIcon;     // file in app storage replacing the app's own icon
     boolean customBanner;  // custom image is a 16:9 banner (fills the tile) rather than an icon
     int bg;                // 0 = default tile colour

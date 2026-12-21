@@ -93,7 +93,7 @@ public class RecentsActivity extends Activity {
                     : "No recent apps yet. Connect Shizuku, or enable recents tracking in the launcher menu (Permissions).");
             return;
         }
-        status.setText("◀ ▶ browse     OK open     ▼ close app (again to remove)     ▲ / Back exit"
+        status.setText("◀ ▶ browse     OK open     ▼ close app     ▲ / Back exit"
                 + (activeKnown ? "" : "\nActive apps can't be detected without Shizuku; ▼ still stops them."));
         for (Recents.Entry e : entries) row.addView(card(e));
         // like Alt-Tab: start on the previous app, not the one you were just in
@@ -167,11 +167,21 @@ public class RecentsActivity extends Activity {
         card.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { open(e); }
         });
+        card.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) {
+                quickMenu(e, card);
+                return true;
+            }
+        });
         card.setOnKeyListener(new View.OnKeyListener() {
             @Override public boolean onKey(View v, int keyCode, KeyEvent ev) {
+                if (keyCode == KeyEvent.KEYCODE_MENU && ev.getAction() == KeyEvent.ACTION_DOWN) {
+                    quickMenu(e, card);
+                    return true;
+                }
                 if (keyCode != KeyEvent.KEYCODE_DPAD_DOWN && keyCode != KeyEvent.KEYCODE_DPAD_UP) return false;
                 if (ev.getAction() == KeyEvent.ACTION_DOWN) {
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_UP) finish();
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_UP) openAllApps();
                     else down(e, card, dot);
                 }
                 return true;
@@ -180,11 +190,16 @@ public class RecentsActivity extends Activity {
         return card;
     }
 
-    /** DOWN: force-stop the app and take it off the list. Focus moves to a neighbour first, then the card fades out. */
+    /** DOWN: force-stop the app and take it off the list. */
     private void down(final Recents.Entry e, final View card, final View dot) {
         Recents.kill(this, e.pkg, new Runnable() {
             @Override public void run() { }
         });
+        removeCard(e, card);
+    }
+
+    /** Takes a card off the list: focus moves to a neighbour first, then the card fades out. */
+    private void removeCard(final Recents.Entry e, final View card) {
         int i = row.indexOfChild(card);
         View next = i + 1 < row.getChildCount() ? row.getChildAt(i + 1) : (i > 0 ? row.getChildAt(i - 1) : null);
         if (next != null) next.requestFocus();
@@ -196,6 +211,42 @@ public class RecentsActivity extends Activity {
                 if (row.getChildCount() == 0) finish();
             }
         }).start();
+    }
+
+    /** Long-press or Menu on a card: quick actions. */
+    private void quickMenu(final Recents.Entry e, final View card) {
+        Dialogs.Menu m = new Dialogs.Menu(this, e.label);
+        m.add("Open", new Runnable() {
+            @Override public void run() { open(e); }
+        });
+        m.add("Stop app", new Runnable() {
+            @Override public void run() {
+                Recents.kill(RecentsActivity.this, e.pkg, new Runnable() {
+                    @Override public void run() { }
+                });
+                Toast.makeText(RecentsActivity.this, "Stopped " + e.label, Toast.LENGTH_SHORT).show();
+            }
+        });
+        m.add("Remove from list", new Runnable() {
+            @Override public void run() { removeCard(e, card); }
+        });
+        m.add("App info", new Runnable() {
+            @Override public void run() {
+                try {
+                    startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            android.net.Uri.parse("package:" + e.pkg)));
+                } catch (Exception ex) {
+                    Toast.makeText(RecentsActivity.this, "App info isn't available on this device", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        m.show();
+    }
+
+    /** UP from the recents list opens All apps. */
+    private void openAllApps() {
+        startActivity(new Intent(this, AllAppsActivity.class));
+        finish();
     }
 
     /** Keep the focused card in the middle of the screen (and fully in frame). */
