@@ -12,7 +12,7 @@ import android.view.View;
 
 /** One D-pad friendly HSV slider (hue, saturation or value): LEFT/RIGHT nudge it, holding speeds up. */
 final class ColorSlider extends View {
-    static final int HUE = 0, SAT = 1, VAL = 2;
+    static final int HUE = 0, SAT = 1, VAL = 2, ALPHA = 3;
 
     private final int kind;
     private final float[] hsv;   // shared with the picker: {hue 0-360, sat 0-1, val 0-1}
@@ -38,12 +38,13 @@ final class ColorSlider extends View {
         switch (kind) {
             case HUE: return Color.HSVToColor(new float[]{t * 360f, 1f, 1f});
             case SAT: return Color.HSVToColor(new float[]{hsv[0], t, hsv[2]});
+            case ALPHA: return (Math.round(t * 255) << 24) | (Color.HSVToColor(new float[]{hsv[0], hsv[1], hsv[2]}) & 0xFFFFFF);
             default: return Color.HSVToColor(new float[]{hsv[0], hsv[1], t});
         }
     }
 
     private float fraction() {
-        return kind == HUE ? hsv[0] / 360f : kind == SAT ? hsv[1] : hsv[2];
+        return kind == HUE ? hsv[0] / 360f : kind == SAT ? hsv[1] : kind == ALPHA ? hsv[3] : hsv[2];
     }
 
     @Override

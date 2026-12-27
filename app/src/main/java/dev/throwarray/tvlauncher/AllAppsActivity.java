@@ -156,8 +156,8 @@ public class AllAppsActivity extends Activity {
                     });
                 }
                 ring.setStroke(focused ? UI.dp(AllAppsActivity.this, 3) : 0, UI.HIGHLIGHT);
-                f.setScaleX(focused ? 1.06f : 1f);
-                f.setScaleY(focused ? 1.06f : 1f);
+                f.setScaleX(focused && f.getWidth() > 0 ? 1f + UI.dp(AllAppsActivity.this, 4) / (float) f.getWidth() : 1f);
+                f.setScaleY(f.getScaleX());
                 f.setZ(focused ? UI.dp(AllAppsActivity.this, 8) : 0);
             }
         });
@@ -176,7 +176,7 @@ public class AllAppsActivity extends Activity {
         col.setGravity(Gravity.CENTER);
         col.setPadding(UI.dp(this, 8), UI.dp(this, 14), UI.dp(this, 8), UI.dp(this, 10));
         ImageView icon = new ImageView(this);
-        icon.setImageDrawable(ri.loadIcon(getPackageManager()));
+        icon.setImageDrawable(Apps.small(this, ri.loadIcon(getPackageManager()), Apps.ICON_PX));
         col.addView(icon, new LinearLayout.LayoutParams(UI.dp(this, 56), UI.dp(this, 56)));
         TextView label = new TextView(this);
         label.setText(ri.loadLabel(getPackageManager()));

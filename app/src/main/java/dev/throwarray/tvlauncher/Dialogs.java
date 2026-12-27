@@ -12,6 +12,8 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.GridLayout;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -35,6 +37,13 @@ final class Dialogs {
     }
 
     /** Collects entries then shows them as a list. */
+    /** A menu row with - and + buttons. */
+    static final class Stepper implements Runnable {
+        final Runnable minus, plus;
+        Stepper(Runnable minus, Runnable plus) { this.minus = minus; this.plus = plus; }
+        @Override public void run() { }
+    }
+
     static final class Menu {
         private final Context c;
         private final String title;
@@ -51,6 +60,10 @@ final class Dialogs {
 
         Menu add(String name, Runnable r) {
             return addIcon(name, null, r);
+        }
+
+        Menu step(String name, Runnable minus, Runnable plus) {
+            return addIcon(name, null, new Stepper(minus, plus));
         }
 
         /** How to re-create this menu; used when Back returns here so changed values show up. */
@@ -205,8 +218,8 @@ final class Dialogs {
 
     /** HSV picker: three D-pad sliders, live preview, preset swatches, Apply / Auto / None / typed hex. */
     private static View picker(final Context c, int initial, final Flyout f, final ColorCb cb) {
-        final float[] hsv = new float[3];
-        Color.colorToHSV(initial != 0 && initial != TRANSPARENT_TILE ? (initial | 0xFF000000) : UI.DEFAULT_ACCENT, hsv);
+        final float[] hsv = new float[4];
+        setFrom(hsv, initial == 0 || initial == Item.AUTO ? UI.DEFAULT_ACCENT : initial); // 0 and -1 are "Auto": start from the default
         LinearLayout box = new LinearLayout(c);
         box.setOrientation(LinearLayout.VERTICAL);
 
@@ -217,74 +230,22 @@ final class Dialogs {
         pp.bottomMargin = UI.dp(c, 8);
         box.addView(preview, pp);
 
-        final View[] sliders = new View[3];
+        final View[] sliders = new View[4];
+        final TextView[] readouts = new TextView[4];
         final Runnable update = new Runnable() {
             @Override public void run() {
-                int col = Color.HSVToColor(hsv);
-                preview.setBackground(UI.rect(col, UI.dp(c, 10), 0, 0));
-                preview.setText(String.format("#%06X", col & 0xFFFFFF));
-                preview.setTextColor(Theme.onColor(col));
+                int col = current(hsv);
+                preview.setBackground(UI.rect(col == TRANSPARENT_TILE ? 0x00FFFFFF : col, UI.dp(c, 10), 0, 0));
+                preview.setText(col == TRANSPARENT_TILE ? "Clear" : String.format("#%06X", col & 0xFFFFFF));
+                preview.setTextColor(Theme.onColor(col == TRANSPARENT_TILE ? 0xFF000000 : col));
                 for (View s : sliders) if (s != null) s.invalidate();
+                float[] hsl = hslOf(col == TRANSPARENT_TILE ? 0xFF000000 : col);
+                readouts[0].setText(Math.round(hsl[0]) + "°");
+                readouts[1].setText(Math.round(hsl[1] * 100) + "%");
+                readouts[2].setText(Math.round(hsl[2] * 100) + "%");
+                readouts[3].setText(Math.round(hsv[3] * 100) + "%");
             }
         };
-        String[] names = {"Hue", "Saturation", "Brightness"};
-        for (int i = 0; i < 3; i++) {
-            LinearLayout line = new LinearLayout(c);
-            line.setOrientation(LinearLayout.HORIZONTAL);
-            line.setGravity(Gravity.CENTER_VERTICAL);
-            TextView l = new TextView(c);
-            l.setText(names[i]);
-            l.setTextColor(UI.DIM);
-            l.setTextSize(13);
-            line.addView(l, new LinearLayout.LayoutParams(UI.dp(c, 86), -2));
-            sliders[i] = new ColorSlider(c, i, hsv, update);
-            line.addView(sliders[i], new LinearLayout.LayoutParams(0, -2, 1f));
-            box.addView(line);
-        }
-
-        LinearLayout bar = new LinearLayout(c);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        TextView apply = UI.chip(c, "Apply");
-        apply.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                f.dismiss();
-                cb.on(Color.HSVToColor(hsv));
-            }
-        });
-        TextView auto = UI.chip(c, "Auto");
-        auto.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                f.dismiss();
-                cb.on(0);
-            }
-        });
-        TextView rnd = UI.chip(c, "Random");
-        rnd.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                java.util.Random r = new java.util.Random();
-                hsv[0] = r.nextFloat() * 360f;
-                hsv[1] = 0.45f + r.nextFloat() * 0.55f;
-                hsv[2] = 0.45f + r.nextFloat() * 0.55f;
-                update.run();
-            }
-        });
-        TextView hex = UI.chip(c, "Hex…");
-        hex.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                f.dismiss();
-                hexInput(c, cb);
-            }
-        });
-        View[] chips = {apply, auto, rnd, hex};
-        for (View v : chips) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-            lp.rightMargin = UI.dp(c, 6);
-            bar.addView(v, lp);
-        }
-        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-2, -2);
-        bl.topMargin = UI.dp(c, 6);
-        bl.bottomMargin = UI.dp(c, 10);
-        box.addView(bar, bl);
 
         TextView pl = new TextView(c);
         pl.setText("Presets");
@@ -296,11 +257,81 @@ final class Dialogs {
         presets[base.length] = TRANSPARENT_TILE;
         GridLayout g = swatches(c, 5, presets, 40, new ColorCb() {
             @Override public void on(int color) {
-                Color.colorToHSV(color | 0xFF000000, hsv);
+                setFrom(hsv, color);
                 update.run();
             }
         });
         box.addView(g);
+
+        TextView cl = new TextView(c);
+        cl.setText("Custom");
+        cl.setTextColor(UI.DIM);
+        cl.setTextSize(13);
+        cl.setPadding(0, UI.dp(c, 10), 0, UI.dp(c, 2));
+        box.addView(cl);
+        String[] names = {"Hue", "Saturation", "Brightness", "Opacity"};
+        for (int i = 0; i < 4; i++) {
+            LinearLayout line = new LinearLayout(c);
+            line.setOrientation(LinearLayout.HORIZONTAL);
+            line.setGravity(Gravity.CENTER_VERTICAL);
+            TextView l = new TextView(c);
+            l.setText(names[i]);
+            l.setTextColor(UI.DIM);
+            l.setTextSize(13);
+            line.addView(l, new LinearLayout.LayoutParams(UI.dp(c, 86), -2));
+            sliders[i] = new ColorSlider(c, i, hsv, update);
+            line.addView(sliders[i], new LinearLayout.LayoutParams(0, -2, 1f));
+            readouts[i] = new TextView(c);
+            readouts[i].setTextColor(UI.DIM);
+            readouts[i].setTextSize(13);
+            line.addView(readouts[i], new LinearLayout.LayoutParams(UI.dp(c, 64), -2));
+            box.addView(line);
+        }
+
+        LinearLayout bar = new LinearLayout(c);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        TextView auto = UI.chip(c, "Auto");
+        auto.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                cb.on(0);
+                f.back();
+            }
+        });
+        TextView rnd = UI.chip(c, "Random");
+        rnd.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                java.util.Random r = new java.util.Random();
+                hsv[0] = r.nextFloat() * 360f;
+                hsv[1] = 0.45f + r.nextFloat() * 0.55f;
+                hsv[2] = 0.45f + r.nextFloat() * 0.55f;
+                hsv[3] = 1f;
+                update.run();
+            }
+        });
+        TextView hex = UI.chip(c, "Hex…");
+        hex.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                f.dismiss();
+                hexInput(c, cb);
+            }
+        });
+        TextView apply = UI.chip(c, "Apply");
+        apply.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                cb.on(current(hsv));
+                f.back();
+            }
+        });
+        View[] chips = {auto, rnd, hex, apply};
+        for (View v : chips) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.rightMargin = UI.dp(c, 6);
+            bar.addView(v, lp);
+        }
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-2, -2);
+        bl.topMargin = UI.dp(c, 8);
+        bl.bottomMargin = UI.dp(c, 10);
+        box.addView(bar, bl);
         update.run();
         return box;
     }
@@ -382,13 +413,12 @@ final class Dialogs {
         GridLayout sg = new GridLayout(c);
         sg.setColumnCount(6);
         for (final String key : Apps.BUILTIN_KEYS) {
-            TextView t = new TextView(c);
-            t.setGravity(Gravity.CENTER);
+            FrameLayout t = new FrameLayout(c);
             t.setFocusable(true);
             t.setClickable(true);
-            Drawable d = Apps.builtinPreview(c, key);
-            d.setBounds(0, 0, UI.dp(c, 36), UI.dp(c, 36));
-            t.setCompoundDrawables(null, d, null, null);
+            ImageView iv = new ImageView(c);
+            iv.setImageDrawable(Apps.builtinPreview(c, key));
+            t.addView(iv, new FrameLayout.LayoutParams(UI.dp(c, 36), UI.dp(c, 36), Gravity.CENTER));
             StateListDrawable sl = new StateListDrawable();
             sl.addState(new int[]{android.R.attr.state_focused}, UI.rect(UI.FOCUS, UI.dp(c, 10), 0, 0));
             sl.addState(new int[]{}, UI.rect(0, UI.dp(c, 10), 0, 0));
@@ -406,6 +436,38 @@ final class Dialogs {
         }
         box.addView(sg);
         f.showView("Pick an emoji", box);
+    }
+
+    /** {hue 0-360, saturation 0-1, lightness 0-1} of an ARGB colour. */
+    static float[] hslOf(int argb) {
+        float r = ((argb >> 16) & 0xFF) / 255f, g = ((argb >> 8) & 0xFF) / 255f, b = (argb & 0xFF) / 255f;
+        float max = Math.max(r, Math.max(g, b)), min = Math.min(r, Math.min(g, b));
+        float l = (max + min) / 2f, h = 0, s = 0;
+        if (max != min) {
+            float d = max - min;
+            s = l > 0.5f ? d / (2f - max - min) : d / (max + min);
+            if (max == r) h = (g - b) / d + (g < b ? 6 : 0);
+            else if (max == g) h = (b - r) / d + 2;
+            else h = (r - g) / d + 4;
+            h *= 60f;
+        }
+        return new float[]{h, s, l};
+    }
+
+    /** The picked colour: fully transparent (opacity 0) is the "Clear" colour. */
+    static int current(float[] hsv) {
+        int a = Math.round(hsv[3] * 255);
+        if (a == 0) return TRANSPARENT_TILE;
+        return (a << 24) | (Color.HSVToColor(new float[]{hsv[0], hsv[1], hsv[2]}) & 0xFFFFFF);
+    }
+
+    static void setFrom(float[] hsv, int color) {
+        if (color == TRANSPARENT_TILE) {
+            hsv[0] = 0; hsv[1] = 0; hsv[2] = 1; hsv[3] = 0;
+            return;
+        }
+        Color.colorToHSV(color | 0xFF000000, hsv);
+        hsv[3] = Color.alpha(color) / 255f;
     }
 
     private static void hexInput(final Context c, final ColorCb cb) {

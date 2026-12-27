@@ -18,7 +18,8 @@ final class Mosaic extends ViewGroup {
         }
     }
 
-    private final int cols, cellW, cellH;
+    private int cols;
+    private final int cellW, cellH;
 
     Mosaic(Context c, int cols, int cellW, int cellH) {
         super(c);
@@ -27,6 +28,12 @@ final class Mosaic extends ViewGroup {
         this.cellH = cellH;
         setClipChildren(false);
         setClipToPadding(false);
+    }
+
+    /** Sets the number of columns once the placement is known (sideways scrolling). */
+    void setCols(int c) {
+        cols = Math.max(1, c);
+        requestLayout();
     }
 
     @Override
@@ -70,6 +77,16 @@ final class Mosaic extends ViewGroup {
 
     @Override public ViewGroup.LayoutParams generateLayoutParams(AttributeSet attrs) {
         return new LP();
+    }
+
+    /** Column-first placement for single cells: fills each column top to bottom with 'rows' cells, then the next column. */
+    static int[][] placeColumns(int[][] spans, int rows) {
+        int[][] pos = new int[spans.length][2];
+        for (int i = 0; i < spans.length; i++) {
+            pos[i][0] = i % rows;
+            pos[i][1] = i / rows;
+        }
+        return pos;
     }
 
     /** Flow placement: entries keep their order, skipping cells already covered by taller neighbours. Returns {row, col}. */

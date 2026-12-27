@@ -65,6 +65,10 @@ final class WidgetFrame extends FrameLayout {
         });
     }
 
+    void setFill(int fill) {
+        setBackground(UI.rect(fill, radiusPx, 0, 0));
+    }
+
     void setMoving(boolean m) {
         moving = m;
         invalidate();

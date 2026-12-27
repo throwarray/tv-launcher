@@ -45,6 +45,7 @@ final class Theme {
         }
         if (st.highlight != 0) UI.HIGHLIGHT = st.highlight | 0xFF000000;
         UI.ON_ACCENT = onColor(UI.FOCUS);
+        if (seed != 0) UI.CARD = mix(UI.BG, UI.TEXT, 0.14f); // tiles and widgets on Auto: a step from the background
     }
 
     private static void derive(int seed, int luma) {

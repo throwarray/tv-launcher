@@ -32,6 +32,11 @@ final class Background extends FrameLayout implements TextureView.SurfaceTexture
     private File video;
     private int vw, vh;
     private int applyId;
+    private int picture;        // median colour of the picture (0 = none)
+    private int solid = UI.BG;  // solid colour (or the default) when there is no picture
+    private float dimF;
+    private String sampleOf;
+    Runnable onSample;          // Auto colours need repainting
 
     Background(Context c) {
         super(c);
@@ -52,6 +57,11 @@ final class Background extends FrameLayout implements TextureView.SurfaceTexture
 
     void apply(Store st) {
         final int id = ++applyId;
+        String key = st.bgType + ":" + st.bgFile;
+        if (!key.equals(sampleOf)) picture = 0;
+        sampleOf = key;
+        solid = st.bgType == 1 ? st.bgColor : UI.BG;
+        dimF = st.bgType >= 2 ? st.bgDim / 100f : 0f;
         stopVideo();
         video = null;
         image.setImageDrawable(null);
@@ -68,9 +78,15 @@ final class Background extends FrameLayout implements TextureView.SurfaceTexture
             new Thread(new Runnable() {
                 @Override public void run() {
                     final Bitmap b = decode(file, dm.widthPixels, dm.heightPixels);
+                    final Bitmap small = decode(file, 96, 54);
+                    final int middle = small == null ? 0 : median(small, 1f - dimF);
+                    if (small != null) small.recycle();
                     main.post(new Runnable() {
                         @Override public void run() {
-                            if (id != applyId || b == null) return;
+                            if (id != applyId) return;
+                            picture = middle;
+                            if (onSample != null) onSample.run();
+                            if (b == null) return;
                             image.setImageBitmap(b);
                             image.setVisibility(VISIBLE);
                         }
@@ -97,10 +113,34 @@ final class Background extends FrameLayout implements TextureView.SurfaceTexture
             while (o.outWidth / (sample * 2) >= w && o.outHeight / (sample * 2) >= h) sample *= 2;
             o.inJustDecodeBounds = false;
             o.inSampleSize = sample;
+            if (w > 600) o.inPreferredConfig = Bitmap.Config.RGB_565; // large pictures: half the memory
             return BitmapFactory.decodeFile(f.getAbsolutePath(), o);
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    /** One colour for the whole background: its median when there's a picture (dimmed like it), else the solid colour. */
+    int colour() {
+        return picture != 0 ? picture : solid;
+    }
+
+    private static int median(Bitmap b, float keep) {
+        int[] px = new int[b.getWidth() * b.getHeight()];
+        b.getPixels(px, 0, b.getWidth(), 0, 0, b.getWidth(), b.getHeight());
+        int out = 0xFF000000;
+        int[] one = new int[px.length];
+        for (int shift = 16; shift >= 0; shift -= 8) {
+            for (int i = 0; i < px.length; i++) one[i] = (px[i] >> shift) & 0xFF;
+            java.util.Arrays.sort(one);
+            out |= (int) (one[one.length / 2] * keep) << shift;
+        }
+        return out;
+    }
+
+    /** Lets go of the decoded picture; apply() loads it again. */
+    void release() {
+        image.setImageDrawable(null);
     }
 
     void onStart() {

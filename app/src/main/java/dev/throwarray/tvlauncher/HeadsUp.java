@@ -47,6 +47,15 @@ final class HeadsUp {
         sp(c).edit().putBoolean("on", on).apply();
     }
 
+    /** Quiet (low-priority) notifications also pop up. On by default, since many apps post on quiet channels. */
+    static boolean includeQuiet(Context c) {
+        return sp(c).getBoolean("quiet", true);
+    }
+
+    static void setIncludeQuiet(Context c, boolean on) {
+        sp(c).edit().putBoolean("quiet", on).apply();
+    }
+
     static int seconds(Context c) {
         return sp(c).getInt("secs", 6);
     }
@@ -72,8 +81,9 @@ final class HeadsUp {
     static void onPosted(Context c, StatusBarNotification sbn) {
         if (!enabled(c) || !canShow(c)) return;
         Notification n = sbn.getNotification();
-        if (sbn.isOngoing() || (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0
-                || sbn.getPackageName().equals(c.getPackageName()) || n.priority <= Notification.PRIORITY_LOW) return;
+        if (!NotifService.systemAllows(sbn) || sbn.isOngoing() || (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0
+                || sbn.getPackageName().equals(c.getPackageName())
+                || (!includeQuiet(c) && n.priority <= Notification.PRIORITY_LOW)) return;
         CharSequence title = n.extras.getCharSequence(Notification.EXTRA_TITLE);
         CharSequence text = n.extras.getCharSequence(Notification.EXTRA_TEXT);
         if (TextUtils.isEmpty(title) && TextUtils.isEmpty(text)) return;
@@ -119,7 +129,7 @@ final class HeadsUp {
                 WindowManager wm = (WindowManager) app.getSystemService(Context.WINDOW_SERVICE);
                 int type = Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                         : WindowManager.LayoutParams.TYPE_PHONE;
-                WindowManager.LayoutParams lp = new WindowManager.LayoutParams(UI.dp(app, 480), -2, type,
+                WindowManager.LayoutParams lp = new WindowManager.LayoutParams(UI.dp(app, 380), -2, type,
                         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                                 | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT);
                 int pos = position(app);

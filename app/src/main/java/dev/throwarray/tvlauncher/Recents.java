@@ -127,8 +127,8 @@ final class Recents {
             e.pkg = p;
             try {
                 e.label = String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(p, 0)));
-                e.icon = pm.getApplicationIcon(p);
-                e.banner = pm.getApplicationBanner(p);
+                e.icon = Apps.small(c, pm.getApplicationIcon(p), Apps.ICON_PX);
+                e.banner = Apps.small(c, pm.getApplicationBanner(p), Apps.BANNER_PX);
             } catch (Exception ex) {
                 continue;
             }

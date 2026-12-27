@@ -119,6 +119,9 @@ final class Apps {
             n.pkg = ai.packageName;
             n.cls = ai.name;
             n.defaultLabel = e.getValue().loadLabel(pm).toString();
+            Section ls = st.landingSection();
+            n.group = ls.group;
+            n.section = ls.id;
             added.add(n);
         }
         Collections.sort(added, new Comparator<Item>() {
@@ -156,16 +159,17 @@ final class Apps {
     private static Res load(Context c, Item it) {
         PackageManager pm = c.getPackageManager();
         Res r = new Res();
-        if (it.type == Item.BUILTIN) {
+        // a chosen emoji, status icon or image replaces the stock built-in icon
+        if (it.type == Item.BUILTIN && it.iconBuiltin == null && it.iconText == null && it.customIcon == null) {
             r.d = builtinIcon(c, it);
             return r;
         }
         if (it.iconBuiltin != null) { // a status icon, drawn in the tile's text colour
-            r.d = plainBuiltin(c, it.iconBuiltin, it.iconTextColor);
+            r.d = plainBuiltin(c, it.iconBuiltin, it.iconColour());
             return r;
         }
         if (it.iconText != null) { // emoji or text, drawn in the chosen colour
-            r.d = new BitmapDrawable(c.getResources(), textBitmap(it.iconText, it.iconTextColor));
+            r.d = new BitmapDrawable(c.getResources(), textBitmap(it.iconText, it.iconColour()));
             return r;
         }
         if (it.customIcon != null) { // user-chosen image (disk, emoji/text, or another app's icon)
@@ -180,7 +184,7 @@ final class Apps {
         try {
             if (it.type == Item.APP) {
                 ActivityInfo ai = pm.getActivityInfo(new ComponentName(it.pkg, it.cls), 0);
-                Drawable icon = ai.loadIcon(pm);
+                Drawable icon = small(c, ai.loadIcon(pm), ICON_PX);
                 switch (it.iconMode) {
                     case Item.MODE_ICON:
                         r.d = icon;
@@ -192,7 +196,7 @@ final class Apps {
                         break;
                     }
                     default: { // AUTO and BANNER: banner when the app has one
-                        Drawable b = ai.loadBanner(pm);
+                        Drawable b = small(c, ai.loadBanner(pm), BANNER_PX);
                         if (b != null) {
                             r.d = b;
                             r.banner = true;
@@ -203,7 +207,7 @@ final class Apps {
                 }
             } else {
                 Drawable appBanner = it.pkg != null && it.iconMode != Item.MODE_ICON && it.iconMode != Item.MODE_ROUND
-                        ? pm.getApplicationBanner(it.pkg) : null;
+                        ? small(c, pm.getApplicationBanner(it.pkg), BANNER_PX) : null;
                 File f = iconFile(c, it);
                 if (appBanner != null) { // a shortcut uses its app's banner when the tile is in banner/auto mode
                     r.d = appBanner;
@@ -371,7 +375,7 @@ final class Apps {
         return addLegacyShortcut(c, st, target, name, icon, into);
     }
 
-    static final String[] BUILTIN_KEYS = {"bi:apps", "bi:net", "bi:vpn", "bi:bt", "bi:recents", "bi:notif", "bi:settings"};
+    static final String[] BUILTIN_KEYS = {"bi:apps", "bi:clock", "bi:search", "bi:guide", "bi:net", "bi:vpn", "bi:bt", "bi:recents", "bi:notif", "bi:settings"};
 
     static Drawable builtinPreview(Context c, String key) {
         return plainBuiltin(c, key, UI.TEXT);
@@ -382,6 +386,9 @@ final class Apps {
         int res;
         switch (key) {
             case "bi:apps": res = R.drawable.ic_apps; break;
+            case "bi:clock": res = R.drawable.ic_recents; break;
+            case "bi:search": res = R.drawable.ic_search; break;
+            case "bi:guide": res = R.drawable.ic_guide; break;
             case "bi:vpn": res = R.drawable.ic_vpn; break;
             case "bi:bt": res = R.drawable.ic_bluetooth; break;
             case "bi:recents": res = R.drawable.ic_recents; break;
@@ -406,6 +413,9 @@ final class Apps {
             case "bi:vpn": res = R.drawable.ic_vpn; off = !HeaderView.vpnOn; break;
             case "bi:bt": res = R.drawable.ic_bluetooth; off = !HeaderView.btOn; break;
             case "bi:apps": res = R.drawable.ic_apps; break;
+            case "bi:clock": res = R.drawable.ic_recents; break;
+            case "bi:search": res = R.drawable.ic_search; break;
+            case "bi:guide": res = R.drawable.ic_guide; break;
             case "bi:recents": res = R.drawable.ic_recents; break;
             case "bi:notif": res = R.drawable.ic_notifications; break;
             default: res = R.drawable.ic_settings;
@@ -419,6 +429,21 @@ final class Apps {
         Drawable slash = c.getDrawable(R.drawable.ic_slash).mutate();
         slash.setColorFilter(UI.DIM, PorterDuff.Mode.SRC_IN);
         return new LayerDrawable(new Drawable[]{icon, slash});
+    }
+
+    static final int BANNER_PX = 320, ICON_PX = 128, MENU_PX = 64;
+
+    /** A copy no wider or taller than max pixels, so the app's full-size art can be collected. */
+    static Drawable small(Context c, Drawable d, int max) {
+        if (d == null) return null;
+        int w = d.getIntrinsicWidth(), h = d.getIntrinsicHeight();
+        if (w <= 0 || h <= 0) w = h = max;
+        if (w <= max && h <= max && d instanceof BitmapDrawable) return d;
+        float k = Math.min(1f, max / (float) Math.max(w, h));
+        Bitmap b = Bitmap.createBitmap(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)), Bitmap.Config.ARGB_8888);
+        d.setBounds(0, 0, b.getWidth(), b.getHeight());
+        d.draw(new android.graphics.Canvas(b));
+        return new BitmapDrawable(c.getResources(), b);
     }
 
     static Drawable rawDrawable(Context c, Item app, boolean banner) {

@@ -9,6 +9,7 @@ import android.os.Environment;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -18,13 +19,15 @@ import java.util.Arrays;
 import java.util.Comparator;
 
 /**
- * The launcher's own file browser, used for every "browse" action. Folders open on OK; in folder mode a
- * "Use this folder" row returns the current folder, otherwise OK on a matching file returns it.
- * Result: EXTRA_PATH. Back goes up a folder, and closes at the top.
+ * The launcher's own file browser, used for every "browse" action. Width is capped so it reads well on a TV.
+ * Up goes to the parent folder; Back cancels. A "Type a path or URL" row takes a file path, a content:// URI or an
+ * http(s) URL. In folder mode "Use this folder" returns the current folder.
+ * Result: EXTRA_PATH (absent when cancelled).
  */
 public class FileBrowserActivity extends Activity {
     static final String EXTRA_START = "start", EXTRA_MIME = "mime", EXTRA_PATH = "path", EXTRA_FOLDER_MODE = "folder";
     private static final int REQ_PERM = 31;
+    private static final int MAX_WIDTH_DP = 640;
     private static final String[] IMAGE_EXT = {"png", "jpg", "jpeg", "gif", "webp", "bmp"};
     private static final String[] VIDEO_EXT = {"mp4", "mkv", "webm", "mov", "avi", "m4v", "3gp"};
 
@@ -45,24 +48,47 @@ public class FileBrowserActivity extends Activity {
         File s = start == null ? null : new File(start);
         dir = s != null && s.isDirectory() ? s : Environment.getExternalStorageDirectory();
 
+        FrameLayout outer = new FrameLayout(this);
+        outer.setBackgroundColor(UI.BG);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(UI.BG);
-        int pad = UI.dp(this, 48);
-        root.setPadding(pad, UI.dp(this, 28), pad, UI.dp(this, 16));
+        int width = Math.min(getResources().getDisplayMetrics().widthPixels - 2 * UI.dp(this, 48), UI.dp(this, MAX_WIDTH_DP));
+        root.setPadding(0, UI.dp(this, 28), 0, UI.dp(this, 16));
+        outer.addView(root, new FrameLayout.LayoutParams(width, -1, Gravity.CENTER_HORIZONTAL));
+
         title = new TextView(this);
         title.setTextColor(UI.TEXT);
-        title.setTextSize(20);
+        title.setTextSize(18);
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.START);
         root.addView(title, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout nav = new LinearLayout(this);
+        nav.setOrientation(LinearLayout.HORIZONTAL);
+        TextView up = UI.chip(this, "‹  Up one folder");
+        up.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { goUp(); }
+        });
+        TextView cancel = UI.chip(this, "Cancel");
+        cancel.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { cancel(); }
+        });
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-2, -2);
+        np.rightMargin = UI.dp(this, 8);
+        nav.addView(up, np);
+        nav.addView(cancel);
+        LinearLayout.LayoutParams nl = new LinearLayout.LayoutParams(-1, -2);
+        nl.topMargin = UI.dp(this, 10);
+        nl.bottomMargin = UI.dp(this, 10);
+        root.addView(nav, nl);
+
         ScrollView sv = new ScrollView(this);
         sv.setVerticalScrollBarEnabled(false);
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         sv.addView(list, new ScrollView.LayoutParams(-1, -2));
         root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
-        setContentView(root);
+        setContentView(outer);
 
         if (Build.VERSION.SDK_INT >= 23
                 && checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
@@ -81,17 +107,12 @@ public class FileBrowserActivity extends Activity {
     private void load() {
         list.removeAllViews();
         title.setText(dir.getAbsolutePath());
+        row("Type a path or URL…", new Runnable() {
+            @Override public void run() { typePath(); }
+        });
         if (folderMode) {
             row("Use this folder", new Runnable() {
                 @Override public void run() { choose(dir.getAbsolutePath()); }
-            });
-        }
-        if (dir.getParentFile() != null) {
-            row("..  (up)", new Runnable() {
-                @Override public void run() {
-                    dir = dir.getParentFile();
-                    load();
-                }
             });
         }
         File[] fs = dir.listFiles();
@@ -120,7 +141,16 @@ public class FileBrowserActivity extends Activity {
                 });
             }
         }
-        if (list.getChildCount() > 0) list.getChildAt(0).requestFocus();
+        list.getChildAt(0).requestFocus();
+    }
+
+    private void typePath() {
+        Dialogs.input(this, "Path, content:// URI or URL", "", new Dialogs.TextCb() {
+            @Override public void on(String s) {
+                s = s.trim();
+                if (!s.isEmpty()) choose(s);
+            }
+        });
     }
 
     private void row(String text, Runnable action) {
@@ -151,18 +181,26 @@ public class FileBrowserActivity extends Activity {
         return false;
     }
 
+    private void goUp() {
+        if (dir.getParentFile() != null) {
+            dir = dir.getParentFile();
+            load();
+        }
+    }
+
     private void choose(String path) {
         setResult(RESULT_OK, new Intent().putExtra(EXTRA_PATH, path));
         finish();
     }
 
+    private void cancel() {
+        setResult(RESULT_CANCELED);
+        finish();
+    }
+
+    /** Back cancels the browser; it does not go up a folder (that is the Up button). */
     @Override
     public void onBackPressed() {
-        if (dir.getParentFile() != null) {
-            dir = dir.getParentFile();
-            load();
-        } else {
-            super.onBackPressed();
-        }
+        cancel();
     }
 }

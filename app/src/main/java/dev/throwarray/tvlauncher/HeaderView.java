@@ -156,6 +156,18 @@ final class HeaderView extends LinearLayout {
         else c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     }
 
+    /** Tries each intent in order, opening the first that exists; falls back to the device's settings. */
+    static void launchFirst(Context c, Intent... intents) {
+        for (Intent i : intents) {
+            try {
+                launch(c, i);
+                return;
+            } catch (Exception ignored) {
+            }
+        }
+        openSettings(c);
+    }
+
     /** Opens the device's own settings screen: a known preferred screen first, then the generic Settings. */
     static void openSettings(Context c) {
         String[][] preferred = {{"com.amazon.tv.launcher", "com.amazon.tv.launcher.ui.MainSettingsActivity"}};

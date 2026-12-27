@@ -28,7 +28,8 @@ final class Store {
     final List<Item> items = new ArrayList<>();
     boolean showHidden;
     final Map<String, JSONObject> builtinState = new HashMap<>(); // built-in key -> its saved tile state
-    String bgCredit;            // credit line for the last random photo, if that is the background
+    String bgCredit;
+    String defaultSection;      // where new shortcuts and installed apps go (null = the active tab)            // credit line for the last random photo, if that is the background
     final Map<Integer, String> liveTiles = new HashMap<>(); // negative id -> "pkg/cls" of a live-tile receiver
     int tileSeq;                                            // last allocated live-tile id (counts down)
     boolean showStatus = true;  // network / VPN / Bluetooth icons in the header
@@ -45,6 +46,7 @@ final class Store {
     boolean hideHeader;   // collapse the clock/status header while scrolling down
     int menuColor;   // 0 = Auto (derived from the background)
     int textColor;   // 0 = Auto
+    private boolean legacyAuto;
     int cardColor;   // default tile colour, 0 = Auto
     int accent;      // 0 = default accent colour
     int highlight;   // 0 = default tile/widget focus border colour
@@ -75,6 +77,7 @@ final class Store {
         activeGroup = null;
         builtinState.clear();
         bgCredit = null;
+        defaultSection = null;
         showStatus = true;
         liveTiles.clear();
         tileSeq = 0;
@@ -89,6 +92,7 @@ final class Store {
         highlight = 0;
         menuColor = 0;
         textColor = 0;
+        legacyAuto = false;
         cardColor = 0;
         hideHeader = false;
         JSONObject legacyWidgets = null;
@@ -109,6 +113,7 @@ final class Store {
                     }
                 }
                 bgCredit = o.optString("bcred", null);
+                defaultSection = o.optString("defsec", null);
                 JSONObject lt = o.optJSONObject("ltiles");
                 if (lt != null) {
                     Iterator<String> lit = lt.keys();
@@ -130,6 +135,7 @@ final class Store {
                 hideHeader = o.optBoolean("hideHdr");
                 menuColor = o.optInt("cmenu", 0);
                 textColor = o.optInt("ctext", 0);
+                legacyAuto = !o.has("av");
                 cardColor = o.optInt("ccard", 0);
                 accent = o.optInt("accent", 0);
                 highlight = o.optInt("hl", 0);
@@ -150,6 +156,13 @@ final class Store {
             }
         }
         addBuiltins();
+        if (legacyAuto) {
+            for (Item i : items) if (i.iconTextColor == -1) i.iconTextColor = Item.AUTO;
+            for (Section s : sections) {
+                if (s.bgColor == -1) s.bgColor = Item.AUTO;
+                for (Map.Entry<Integer, Integer> e : s.widgetBg.entrySet()) if (e.getValue() == -1) e.setValue(Item.AUTO);
+            }
+        }
         normalize();
         if (legacyWidgets != null) {
             Iterator<String> it = legacyWidgets.keys();
@@ -172,6 +185,11 @@ final class Store {
             s.widgetSize.keySet().retainAll(s.widgets);
             s.widgetBg.keySet().retainAll(s.widgets);
             s.widgetScale.keySet().retainAll(s.widgets);
+            s.widgetShape.keySet().retainAll(s.widgets);
+            s.widgetAlign.keySet().retainAll(s.widgets);
+            s.widgetRadius.keySet().retainAll(s.widgets);
+            s.widgetText.keySet().retainAll(s.widgets);
+            s.widgetShadow.keySet().retainAll(s.widgets);
             for (int id : s.widgets) if (id < 0) liveRefs.add(id);
         }
         liveTiles.keySet().retainAll(liveRefs);
@@ -270,6 +288,7 @@ final class Store {
             for (Map.Entry<String, JSONObject> e : builtinState.entrySet()) bp.put(e.getKey(), e.getValue());
             o.put("bplace", bp);
             if (bgCredit != null) o.put("bcred", bgCredit);
+            if (defaultSection != null) o.put("defsec", defaultSection);
             JSONObject lt = new JSONObject();
             for (Map.Entry<Integer, String> e : liveTiles.entrySet()) lt.put(String.valueOf(e.getKey()), e.getValue());
             o.put("ltiles", lt);
@@ -283,6 +302,7 @@ final class Store {
             o.put("hideHdr", hideHeader);
             o.put("cmenu", menuColor);
             o.put("ctext", textColor);
+            o.put("av", 1);
             o.put("ccard", cardColor);
             o.put("accent", accent);
             o.put("hl", highlight);
@@ -315,6 +335,55 @@ final class Store {
         s.cardColor = o.optInt("ccol", 0);
         s.align = o.optInt("align", Store.STATUS.equals(s.id) ? 2 : 0);
         s.bgColor = o.optInt("sbg", 0);
+        s.wrap = o.optBoolean("wrap");
+        s.textColor = o.optInt("stc");
+        s.headerColor = o.optInt("shc");
+        s.overflow = o.optInt("ovf");
+        s.rows = Math.max(1, o.optInt("srows", 2));
+        JSONObject wr = o.optJSONObject("wrad");
+        if (wr != null) {
+            Iterator<String> rk = wr.keys();
+            while (rk.hasNext()) {
+                String k = rk.next();
+                try {
+                    s.widgetRadius.put(Integer.parseInt(k), wr.optInt(k));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        JSONObject wt = o.optJSONObject("wtxt");
+        if (wt != null) {
+            Iterator<String> tk = wt.keys();
+            while (tk.hasNext()) {
+                String k = tk.next();
+                try {
+                    s.widgetText.put(Integer.parseInt(k), wt.optInt(k));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        JSONObject wsd = o.optJSONObject("wshd");
+        if (wsd != null) {
+            Iterator<String> sk = wsd.keys();
+            while (sk.hasNext()) {
+                String k = sk.next();
+                try {
+                    s.widgetShadow.put(Integer.parseInt(k), wsd.optInt(k));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        JSONObject wal = o.optJSONObject("walign2");
+        if (wal != null) {
+            Iterator<String> ak = wal.keys();
+            while (ak.hasNext()) {
+                String k = ak.next();
+                try {
+                    s.widgetAlign.put(Integer.parseInt(k), wal.optInt(k));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
         JSONObject wsh = o.optJSONObject("wshape");
         if (wsh != null) {
             Iterator<String> wk = wsh.keys();
@@ -385,6 +454,23 @@ final class Store {
         o.put("ccol", s.cardColor);
         o.put("align", s.align);
         o.put("sbg", s.bgColor);
+        if (s.wrap) o.put("wrap", true);
+        if (s.textColor != 0) o.put("stc", s.textColor);
+        if (s.headerColor != 0) o.put("shc", s.headerColor);
+        if (s.overflow != 0) o.put("ovf", s.overflow);
+        if (s.rows != 2) o.put("srows", s.rows);
+        JSONObject wal = new JSONObject();
+        for (Map.Entry<Integer, Integer> e : s.widgetAlign.entrySet()) wal.put(String.valueOf(e.getKey()), (int) e.getValue());
+        o.put("walign2", wal);
+        JSONObject wsd = new JSONObject();
+        for (Map.Entry<Integer, Integer> e : s.widgetShadow.entrySet()) wsd.put(String.valueOf(e.getKey()), (int) e.getValue());
+        o.put("wshd", wsd);
+        JSONObject wt = new JSONObject();
+        for (Map.Entry<Integer, Integer> e : s.widgetText.entrySet()) wt.put(String.valueOf(e.getKey()), (int) e.getValue());
+        o.put("wtxt", wt);
+        JSONObject wr = new JSONObject();
+        for (Map.Entry<Integer, Integer> e : s.widgetRadius.entrySet()) wr.put(String.valueOf(e.getKey()), (int) e.getValue());
+        o.put("wrad", wr);
         JSONObject wsh = new JSONObject();
         for (Map.Entry<Integer, Integer> e : s.widgetShape.entrySet()) wsh.put(String.valueOf(e.getKey()), (int) e.getValue());
         o.put("wshape", wsh);
@@ -432,12 +518,18 @@ final class Store {
         i.iconScale = o.optInt("isc", 100);
         i.iconBuiltin = o.optString("ibi", null);
         i.tint = o.optInt("btn");
+        i.radius = o.optInt("rad", -1);
+        i.iconAlign = o.optInt("ial2", 4);
+        i.keyCode = o.optInt("kc", 172);
+        i.action = o.optString("act", null);
+        i.textColor = o.optInt("txc");
+        i.shadow = o.optBoolean("shd");
         i.noTitle = o.optBoolean("notitle");
         i.noArrow = o.optBoolean("noarrow");
         i.iconMode = o.optInt("mode");
         i.customIcon = o.optString("cicon", null);
         i.iconText = o.optString("itext", null);
-        i.iconTextColor = o.optInt("itcol", 0xFFFFFFFF);
+        i.iconTextColor = o.optInt("itcol", Item.AUTO);
         i.customBanner = o.optBoolean("cbanner");
         i.bg = o.optInt("bg");
         return i;
@@ -464,7 +556,13 @@ final class Store {
         if (i.iconScale != 100) o.put("isc", i.iconScale);
         if (i.iconBuiltin != null) o.put("ibi", i.iconBuiltin);
         if (i.tint != 0) o.put("btn", i.tint);
-        if (i.iconBuiltin != null || i.iconTextColor != 0xFFFFFFFF) o.put("itcol", i.iconTextColor);
+        if (i.radius >= 0) o.put("rad", i.radius);
+        if (i.iconAlign != 4) o.put("ial2", i.iconAlign);
+        if (i.keyCode != 172) o.put("kc", i.keyCode);
+        if (i.action != null) o.put("act", i.action);
+        if (i.textColor != 0) o.put("txc", i.textColor);
+        if (i.shadow) o.put("shd", true);
+        if (i.iconBuiltin != null || i.iconTextColor != Item.AUTO) o.put("itcol", i.iconTextColor);
         if (i.noTitle) o.put("notitle", true);
         if (i.noArrow) o.put("noarrow", true);
         o.put("mode", i.iconMode);
@@ -623,6 +721,7 @@ final class Store {
         Section target = all.get(0) == s ? all.get(1) : all.get(0);
         for (Item i : items) if (s.id.equals(i.section)) i.section = target.id;
         sections.remove(s);
+        if (s.id.equals(defaultSection)) defaultSection = null;
         return new ArrayList<>(s.widgets);
     }
 
@@ -654,30 +753,17 @@ final class Store {
     /** Default status bar items: network, VPN and Bluetooth, then recents, notifications and settings (right-aligned). */
     private void addBuiltins() {
         Section s = statusSection();
-        String[][] defs = {{"bi:apps", "All apps"}, {"bi:net", "Network"}, {"bi:vpn", "VPN"}, {"bi:bt", "Bluetooth"},
+        String[][] defs = {{"bi:apps", "All apps"}, {"bi:clock", "Date & time"}, {"bi:search", "Search"}, {"bi:guide", "TV guide"}, {"bi:net", "Network"}, {"bi:vpn", "VPN"}, {"bi:bt", "Bluetooth"},
                 {"bi:recents", "Recent apps"}, {"bi:notif", "Notifications"}, {"bi:settings", "Settings"}};
         for (String[] d : defs) {
             if (find(d[0]) != null) continue;
-            Item it = new Item();
+            JSONObject st = builtinState.get(d[0]);
+            Item it = st != null ? readItem(st) : new Item(); // everything saved comes back as it was
             it.type = Item.BUILTIN;
             it.key = d[0];
             it.defaultLabel = d[1];
             it.group = "";
-            it.section = s.id;
-            JSONObject st = builtinState.get(d[0]);
-            if (st != null) { // everything the user changed about it, restored
-                Item saved = readItem(st);
-                if (section(saved.section) != null) it.section = saved.section;
-                it.folder = saved.folder;
-                it.hidden = saved.hidden;
-                it.shape = saved.shape;
-                it.iconScale = saved.iconScale;
-                it.bg = saved.bg;
-                it.tint = saved.tint;
-                it.iconTextColor = saved.iconTextColor;
-                it.iconBuiltin = saved.iconBuiltin;
-                it.label = saved.label;
-            }
+            if (it.section == null || section(it.section) == null) it.section = s.id;
             items.add(it);
         }
         // the first status items sit at the start of the row, in the order above
@@ -714,6 +800,8 @@ final class Store {
     }
 
     Section landingSection() {
+        Section d = defaultSection == null ? null : section(defaultSection);
+        if (d != null && (STATUS.equals(d.id) || groups.contains(d.group))) return d;
         return firstSection(landingGroup());
     }
 

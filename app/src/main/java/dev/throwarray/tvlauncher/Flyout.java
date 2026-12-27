@@ -47,6 +47,7 @@ final class Flyout extends LinearLayout {
     private final Deque<Page> stack = new ArrayDeque<>();
     private Page current;
     private Page navigating;
+    private boolean focusPlus; // which stepper button to return to
     private Runnable pendingDismiss;
     private boolean backing;
     private int serial;
@@ -164,6 +165,34 @@ final class Flyout extends LinearLayout {
                     list.addView(line, sp);
                     continue;
                 }
+                if (p.acts.get(i) instanceof Dialogs.Stepper) {
+                    final Dialogs.Stepper st = (Dialogs.Stepper) p.acts.get(i);
+                    LinearLayout line = new LinearLayout(c);
+                    line.setGravity(Gravity.CENTER_VERTICAL);
+                    TextView name = new TextView(c);
+                    name.setText(p.names.get(i));
+                    name.setTextColor(UI.TEXT);
+                    name.setTextSize(15);
+                    name.setPadding(UI.dp(c, 8), 0, 0, 0);
+                    line.addView(name, new LayoutParams(0, -2, 1f));
+                    TextView less = UI.chip(c, "−"), more = UI.chip(c, "+");
+                    less.setOnClickListener(new OnClickListener() {
+                        @Override public void onClick(View v) { focusPlus = false; runRow(st.minus, false); }
+                    });
+                    more.setOnClickListener(new OnClickListener() {
+                        @Override public void onClick(View v) { focusPlus = true; runRow(st.plus, false); }
+                    });
+                    LayoutParams bl = new LayoutParams(UI.dp(c, 56), -2);
+                    bl.rightMargin = UI.dp(c, 8);
+                    less.setGravity(Gravity.CENTER);
+                    more.setGravity(Gravity.CENTER);
+                    line.addView(less, bl);
+                    line.addView(more, new LayoutParams(UI.dp(c, 56), -2));
+                    LayoutParams ll = new LayoutParams(-1, -2);
+                    ll.bottomMargin = UI.dp(c, 6);
+                    list.addView(line, ll);
+                    continue;
+                }
                 TextView row = UI.chip(c, p.names.get(i));
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setTextSize(15);
@@ -207,7 +236,13 @@ final class Flyout extends LinearLayout {
         post(new Runnable() {
             @Override public void run() {
                 if (!open) return;
-                if (want >= 0 && want < list.getChildCount() && list.getChildAt(want).requestFocus()) return;
+                if (want >= 0 && want < list.getChildCount()) {
+                    View child = list.getChildAt(want);
+                    if (child instanceof LinearLayout && ((LinearLayout) child).getChildCount() == 3) {
+                        child = ((LinearLayout) child).getChildAt(focusPlus ? 2 : 1);
+                    }
+                    if (child.requestFocus()) return;
+                }
                 list.requestFocus();
             }
         });

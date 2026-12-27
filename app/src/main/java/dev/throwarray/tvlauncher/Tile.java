@@ -24,6 +24,11 @@ final class Tile extends LinearLayout {
     private final GradientDrawable border;
     private ImageView icon;
     private int baseIcon;
+    private TextView labelView;
+    private android.widget.TextClock clockTime;
+    private int fill;
+    private boolean textSet;
+    private View face; // banner or folder preview: scaled when there is no plain icon
     private final TextView badge;
     private final boolean moving;
 
@@ -64,6 +69,7 @@ final class Tile extends LinearLayout {
                 g.addView(mini, lp);
             }
             card.addView(g, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+            face = g;
         } else {
         ImageView iv = new ImageView(c);
         iv.setImageDrawable(res.d);
@@ -77,6 +83,7 @@ final class Tile extends LinearLayout {
             });
             iv.setClipToOutline(true);
             card.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+            face = iv;
         } else {
             int s = it.type == Item.BUILTIN ? UI.dp(c, 36) : cardH - 2 * UI.dp(c, 8);
             iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -118,7 +125,8 @@ final class Tile extends LinearLayout {
             card.addView(arrow, alp);
         }
 
-        TextView label = new TextView(c);
+        TextView label = new PlainText(c);
+        labelView = label;
         label.setText(it.displayLabel());
         label.setTextColor(UI.TEXT);
         label.setTextSize(12);
@@ -135,18 +143,137 @@ final class Tile extends LinearLayout {
 
     /** Section / tile style: fill colour and corner radius. */
     void restyle(int fill, int radiusPx) {
+        radius = radiusPx;
+        this.fill = fill;
         card.setBackground(UI.rect(fill, radiusPx, 0, 0));
         border.setCornerRadius(radiusPx);
     }
 
     /** Icon size as a fraction of the default (0.25 to 2). */
     void setIconScale(float f) {
-        if (icon == null) return;
+        if (icon == null) {
+            if (face != null) {
+                face.setScaleX(f);
+                face.setScaleY(f);
+            }
+            return;
+        }
         int s = Math.round(baseIcon * f);
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) icon.getLayoutParams();
         lp.width = s;
         lp.height = s;
         icon.setLayoutParams(lp);
+    }
+
+    /** Icon position inside the tile: horizontal*3 + vertical (see Item.iconAlign). */
+    void setIconAlign(int a) {
+        if (icon == null) return;
+        int h = a / 3, v = a % 3;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) icon.getLayoutParams();
+        lp.gravity = (h == 0 ? Gravity.START : h == 2 ? Gravity.END : Gravity.CENTER_HORIZONTAL)
+                | (v == 0 ? Gravity.TOP : v == 2 ? Gravity.BOTTOM : Gravity.CENTER_VERTICAL);
+        icon.setLayoutParams(lp);
+    }
+
+    private android.widget.TextClock clockDate;
+    private boolean clockWide = true;
+    private float clockScale = 1f;
+
+    @Override
+    protected void onSizeChanged(int w, int h, int ow, int oh) {
+        super.onSizeChanged(w, h, ow, oh);
+        if (clockDate == null) return;
+        boolean wide = w / getResources().getDisplayMetrics().density >= 120 * clockScale;
+        if (wide == clockWide && ow != 0) return;
+        clockWide = wide;
+        if (wide) {
+            clockDate.setFormat12Hour("EEEE, MMMM d");
+            clockDate.setFormat24Hour("EEEE, MMMM d");
+            clockDate.setVisibility(VISIBLE);
+        } else {
+            clockDate.setFormat12Hour("a");
+            clockDate.setFormat24Hour("");
+            clockDate.setVisibility(android.text.format.DateFormat.is24HourFormat(getContext()) ? GONE : VISIBLE);
+        }
+    }
+
+    /** A date and time tile: a live clock in place of the icon (TextClock keeps itself up to date). */
+    void setClock(float scale, int align) {
+        if (icon == null) return;
+        card.removeView(icon);
+        icon = null;
+        Context c = getContext();
+        LinearLayout col = new LinearLayout(c);
+        col.setOrientation(VERTICAL);
+        int h = align / 3, v = align % 3;
+        col.setGravity((h == 0 ? Gravity.START : h == 2 ? Gravity.END : Gravity.CENTER_HORIZONTAL)
+                | (v == 0 ? Gravity.TOP : v == 2 ? Gravity.BOTTOM : Gravity.CENTER_VERTICAL));
+        int edge = UI.dp(c, 6);
+        col.setPadding(edge, edge, edge, edge);
+        clockScale = scale;
+        android.widget.TextClock tc = new PlainClock(c);
+        tc.setFormat12Hour("h:mm a");
+        tc.setFormat24Hour("HH:mm");
+        tc.setTextSize(18 * scale);
+        tc.setTextColor(UI.TEXT);
+        tc.setSingleLine(true);
+        android.widget.TextClock dc = new PlainClock(c);
+        clockDate = dc;
+        dc.setFormat12Hour("EEEE, MMMM d");
+        dc.setFormat24Hour("EEEE, MMMM d");
+        dc.setTextSize(11 * scale);
+        dc.setTextColor(UI.DIM);
+        dc.setSingleLine(true);
+        clockTime = tc;
+        col.addView(tc, new LayoutParams(-2, -2));
+        col.addView(dc, new LayoutParams(-2, -2));
+        card.addView(col, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+    }
+
+    private int radius;
+
+    /** Repaints the fill only (Auto colours are worked out from where the tile sits). */
+    void setFill(int fill) {
+        this.fill = fill;
+        card.setBackground(UI.rect(fill, radius, 0, 0));
+    }
+
+    /** The card's size, for tiles that span more than one cell. */
+    void resize(int w, int h) {
+        card.setLayoutParams(new LayoutParams(w, h));
+    }
+
+    /** Recolours the label and any clock text (not the badge). */
+    void setTextColour(int colour) {
+        textSet = true;
+        paintText(this, colour);
+    }
+
+    private void paintText(View v, int colour) {
+        if (v == badge) return;
+        if (v instanceof TextView) ((TextView) v).setTextColor(colour);
+        else if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) paintText(g.getChildAt(i), colour);
+        }
+    }
+
+    /** Everything left on Auto takes a colour that reads against what is actually behind it. */
+    void autoColours(int behind) {
+        int onCard = Theme.onColor(MainActivity.over(fill, behind));
+        if (!textSet) {
+            labelView.setTextColor(Theme.onColor(behind));
+            if (clockTime != null) clockTime.setTextColor(onCard);
+            if (clockDate != null) clockDate.setTextColor((onCard & 0x00FFFFFF) | 0xC0000000);
+        }
+        if (item.shadow) MainActivity.shade(this, true, badge);
+        if (icon == null) return;
+        boolean stock = item.type == Item.BUILTIN && item.iconText == null && item.iconBuiltin == null && item.customIcon == null;
+        if ((stock && item.tint == 0) || (item.iconBuiltin != null && item.iconTextColor == Item.AUTO)) {
+            icon.setColorFilter(onCard, android.graphics.PorterDuff.Mode.SRC_IN);
+        } else if (item.iconText != null && item.iconTextColor == Item.AUTO) {
+            icon.setImageBitmap(Apps.textBitmap(item.iconText, onCard));
+        }
     }
 
     void setBadge(int n) {
@@ -162,7 +289,7 @@ final class Tile extends LinearLayout {
     protected void onFocusChanged(boolean gained, int direction, Rect previouslyFocused) {
         super.onFocusChanged(gained, direction, previouslyFocused);
         border.setStroke(UI.dp(getContext(), 3), gained ? UI.HIGHLIGHT : (moving ? UI.HIGHLIGHT : 0));
-        float s = gained ? 1.08f : 1f;
+        float s = gained && getWidth() > 0 ? 1f + UI.dp(getContext(), 4) / (float) getWidth() : 1f;
         animate().scaleX(s).scaleY(s).setDuration(120).start();
         if (gained) bringToFront();
     }

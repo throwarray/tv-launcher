@@ -35,7 +35,7 @@ final class UI {
 
     /** A focusable text button/chip: blue when focused, darker blue when selected. */
     static TextView chip(Context c, String text) {
-        TextView t = new TextView(c);
+        TextView t = new PlainText(c);
         t.setText(text);
         t.setTextColor(new android.content.res.ColorStateList(
                 new int[][]{{android.R.attr.state_focused}, {android.R.attr.state_selected}, {}},
@@ -85,7 +85,7 @@ final class UI {
 
     /** Focusable section header label (flat, highlights on focus). */
     static TextView header(Context c, String text) {
-        TextView t = new TextView(c);
+        TextView t = new PlainText(c);
         t.setText(text);
         t.setTextColor(DIM);
         t.setTextSize(16);

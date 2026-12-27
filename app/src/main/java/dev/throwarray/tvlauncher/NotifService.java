@@ -76,12 +76,26 @@ public class NotifService extends NotificationListenerService {
         recompute();
     }
 
+    /** False when the system has silenced this notification (channel or app set to no importance). */
+    static boolean systemAllows(StatusBarNotification s) {
+        NotifService svc = instance;
+        if (svc == null || android.os.Build.VERSION.SDK_INT < 26) return true;
+        try {
+            NotificationListenerService.RankingMap map = svc.getCurrentRanking();
+            if (map == null) return true;
+            NotificationListenerService.Ranking r = new NotificationListenerService.Ranking();
+            if (map.getRanking(s.getKey(), r)) return r.getImportance() != android.app.NotificationManager.IMPORTANCE_NONE;
+        } catch (Throwable ignored) {
+        }
+        return true;
+    }
+
     /** Recounts badges/total from the active list (ongoing and read notifications aren't counted) and notifies. */
     static void recompute() {
         Map<String, Integer> m = new HashMap<>();
         int t = 0;
         for (StatusBarNotification s : active) {
-            if (s.isOngoing() || isRead(s)) continue;
+            if (s.isOngoing() || isRead(s) || !systemAllows(s)) continue;
             Integer old = m.get(s.getPackageName());
             m.put(s.getPackageName(), old == null ? 1 : old + 1);
             t++;

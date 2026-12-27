@@ -158,7 +158,8 @@ public class RecentsActivity extends Activity {
 
         card.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             @Override public void onFocusChange(View v, boolean focused) {
-                v.animate().scaleX(focused ? 1.06f : 1f).scaleY(focused ? 1.06f : 1f).setDuration(120).start();
+                float z = focused && v.getWidth() > 0 ? 1f + UI.dp(v.getContext(), 4) / (float) v.getWidth() : 1f;
+                v.animate().scaleX(z).scaleY(z).setDuration(120).start();
                 ring.setStroke(UI.dp(RecentsActivity.this, 3), focused ? UI.HIGHLIGHT : 0);
                 v.setZ(focused ? UI.dp(RecentsActivity.this, 8) : 0); // draw above neighbours without reordering them
                 if (focused) centre(v);

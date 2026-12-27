@@ -40,7 +40,18 @@ public class NowPlayingTile extends BroadcastReceiver {
         return String.format("%d:%02d", s / 60, s % 60);
     }
 
+    private static final android.os.Handler H = new android.os.Handler(android.os.Looper.getMainLooper());
+    private static Context appCtx;
+    private static boolean ticking;
+    private static final Runnable TICK = new Runnable() {
+        @Override public void run() {
+            ticking = false;
+            if (appCtx != null && MediaListener.playing) render(appCtx);
+        }
+    };
+
     static void render(Context c) {
+        appCtx = c.getApplicationContext();
         boolean known = MediaListener.connected;
         String title = known && MediaListener.title != null ? MediaListener.title : "Nothing playing";
         String artist = !known ? "Enable notification access for titles" : MediaListener.artist == null ? "" : MediaListener.artist;
@@ -60,6 +71,10 @@ public class NowPlayingTile extends BroadcastReceiver {
         rv.setOnClickPendingIntent(R.id.np_prev, action(c, ACTION_PREV, 1));
         rv.setOnClickPendingIntent(R.id.np_play, action(c, ACTION_PLAY, 2));
         rv.setOnClickPendingIntent(R.id.np_next, action(c, ACTION_NEXT, 3));
+        if (MediaListener.playing && !ticking) {
+            ticking = true;
+            H.postDelayed(TICK, 2000);
+        }
         LiveTile.push(c, NowPlayingTile.class, rv);
     }
 
