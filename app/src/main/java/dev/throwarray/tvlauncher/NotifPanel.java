@@ -127,7 +127,7 @@ final class NotifPanel extends LinearLayout {
 
         ImageView icon = new ImageView(c);
         try {
-            icon.setImageDrawable(pm.getApplicationIcon(s.getPackageName()));
+            icon.setImageDrawable(Apps.small(icon.getContext(), pm.getApplicationIcon(s.getPackageName()), Apps.ICON_PX));
         } catch (Exception ignored) {
         }
         main.addView(icon, new LayoutParams(UI.dp(c, 40), UI.dp(c, 40)));

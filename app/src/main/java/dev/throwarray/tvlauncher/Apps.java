@@ -216,7 +216,7 @@ final class Apps {
                     Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath());
                     if (bmp != null) r.d = new BitmapDrawable(c.getResources(), bmp);
                 }
-                if (r.d == null && it.pkg != null) r.d = pm.getApplicationIcon(it.pkg);
+                if (r.d == null && it.pkg != null) r.d = small(c, pm.getApplicationIcon(it.pkg), ICON_PX);
                 r.round = it.iconMode == Item.MODE_ROUND;
             }
         } catch (Exception ignored) {

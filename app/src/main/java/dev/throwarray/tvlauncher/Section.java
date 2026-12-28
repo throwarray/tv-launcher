@@ -25,7 +25,7 @@ final class Section {
     int textColor;             // text of every tile and widget here (0 = Auto)
     int headerColor;           // the section title (0 = Auto)
     int overflow;              // 0 wrap onto new rows, 1 fill columns top-to-bottom and scroll sideways
-    int rows = 2;              // rows used when scrolling sideways
+    int rows = 1;              // rows used when scrolling sideways
     final java.util.Map<Integer, Integer> widgetAlign = new java.util.HashMap<>(); // widget id -> 0 left / 2 right (absent = centre)
     final java.util.Map<Integer, Integer> widgetShape = new java.util.HashMap<>(); // widget id -> 1 square / 2 circle (absent = section)              // tiles and widgets are circles instead of rounded squares           // the owner chose the title setting (so it applies even for an unnamed single section)
     boolean showLabels = true;  // app titles under the tiles

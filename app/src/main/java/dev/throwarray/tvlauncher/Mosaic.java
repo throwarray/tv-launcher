@@ -79,12 +79,32 @@ final class Mosaic extends ViewGroup {
         return new LP();
     }
 
-    /** Column-first placement for single cells: fills each column top to bottom with 'rows' cells, then the next column. */
+    /**
+     * Column-first placement for sideways scrolling: fills each column top to bottom, 'rows' high (or as high as the
+     * tallest item), then moves right. Columns are unlimited. Returns {row, col}.
+     */
     static int[][] placeColumns(int[][] spans, int rows) {
+        int high = rows;
+        for (int[] sp : spans) high = Math.max(high, sp[1]);
+        java.util.Set<Long> used = new java.util.HashSet<>();
         int[][] pos = new int[spans.length][2];
+        int cr = 0, cc = 0;
         for (int i = 0; i < spans.length; i++) {
-            pos[i][0] = i % rows;
-            pos[i][1] = i / rows;
+            int cs = spans[i][0], rs = spans[i][1];
+            boolean placed = false;
+            for (int c = cc; !placed; c++) {
+                for (int r = c == cc ? cr : 0; r + rs <= high && !placed; r++) {
+                    boolean free = true;
+                    for (int x = c; x < c + cs; x++) for (int y = r; y < r + rs; y++) free &= !used.contains(x * 1000L + y);
+                    if (!free) continue;
+                    for (int x = c; x < c + cs; x++) for (int y = r; y < r + rs; y++) used.add(x * 1000L + y);
+                    pos[i][0] = r;
+                    pos[i][1] = c;
+                    cc = c;
+                    cr = r + rs;
+                    placed = true;
+                }
+            }
         }
         return pos;
     }

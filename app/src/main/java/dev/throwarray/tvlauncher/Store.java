@@ -339,7 +339,7 @@ final class Store {
         s.textColor = o.optInt("stc");
         s.headerColor = o.optInt("shc");
         s.overflow = o.optInt("ovf");
-        s.rows = Math.max(1, o.optInt("srows", 2));
+        s.rows = Math.max(1, o.optInt("srows", 1));
         JSONObject wr = o.optJSONObject("wrad");
         if (wr != null) {
             Iterator<String> rk = wr.keys();
@@ -458,7 +458,7 @@ final class Store {
         if (s.textColor != 0) o.put("stc", s.textColor);
         if (s.headerColor != 0) o.put("shc", s.headerColor);
         if (s.overflow != 0) o.put("ovf", s.overflow);
-        if (s.rows != 2) o.put("srows", s.rows);
+        if (s.rows != 1) o.put("srows", s.rows);
         JSONObject wal = new JSONObject();
         for (Map.Entry<Integer, Integer> e : s.widgetAlign.entrySet()) wal.put(String.valueOf(e.getKey()), (int) e.getValue());
         o.put("walign2", wal);

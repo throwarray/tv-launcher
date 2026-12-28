@@ -113,7 +113,7 @@ final class HeadsUp {
                 b.setBackground(UI.rect((UI.MENU & 0x00FFFFFF) | 0xF5000000, UI.dp(app, 14), UI.dp(app, 1), 0x44FFFFFF));
                 ImageView icon = new ImageView(app);
                 try {
-                    icon.setImageDrawable(app.getPackageManager().getApplicationIcon(pkg));
+                    icon.setImageDrawable(Apps.small(app, app.getPackageManager().getApplicationIcon(pkg), Apps.ICON_PX));
                 } catch (Exception ignored) {
                 }
                 b.addView(icon, new LinearLayout.LayoutParams(UI.dp(app, 44), UI.dp(app, 44)));

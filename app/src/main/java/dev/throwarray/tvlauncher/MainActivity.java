@@ -706,7 +706,7 @@ public class MainActivity extends Activity implements Flyout.Host {
             w.setFill(UI.CARD);
             final WidgetFrame wf = w;
             autoApply.add(new Runnable() {
-                @Override public void run() { wf.setFill(autoAt(wf)); }
+                @Override public void run() { wf.setFill(autoFill(backdrop(s, null, wf))); }
             });
         } else if (wbg != null) {
             w.setFill(wbg);
@@ -762,7 +762,6 @@ public class MainActivity extends Activity implements Flyout.Host {
             }
         }
         boolean sideways = s.overflow == 1;
-        for (int[] sp : spans) if (sp[0] != 1 || sp[1] != 1) sideways = false;
         int[][] pos = sideways ? Mosaic.placeColumns(spans, Math.max(1, s.rows)) : Mosaic.place(spans, s.cols);
         for (int i = 0; i < n; i++) {
             Object o = entries.get(i);
@@ -793,11 +792,12 @@ public class MainActivity extends Activity implements Flyout.Host {
                 }
                 Tile t = new Tile(this, it, m[2], m[3], res, preview, badgeFor(it), it.key.equals(movingKey),
                         tileRadiusPx(s, it, m[2]), labels, it.type == Item.SHORTCUT && !it.noArrow);
-                t.restyle(it.bg != 0 ? it.bg : (it.type == Item.FOLDER ? 0xFF3A4660 : (s.cardColor != 0 ? s.cardColor : UI.CARD)), tileRadiusPx(s, it, m[2]));
-                if (it.bg == 0 && it.type != Item.FOLDER && s.cardColor == 0) {
+                t.restyle(it.bg == Item.AUTO ? UI.CARD : it.bg != 0 ? it.bg : (it.type == Item.FOLDER ? 0xFF3A4660 : (s.cardColor != 0 ? s.cardColor : UI.CARD)), tileRadiusPx(s, it, m[2]));
+                if (it.bg == Item.AUTO || (it.bg == 0 && it.type != Item.FOLDER && s.cardColor == 0)) {
                     final Tile at = t;
+                    final Section as = s;
                     autoApply.add(new Runnable() {
-                        @Override public void run() { at.setFill(autoAt(at)); }
+                        @Override public void run() { at.setFill(autoFill(backdrop(as, null, at))); }
                     });
                 }
                 t.setIconScale(it.iconScale / 100f);
@@ -836,8 +836,9 @@ public class MainActivity extends Activity implements Flyout.Host {
         }
         if (sideways) {
             int mc = 0;
-            for (int[] p : pos) mc = Math.max(mc, p[1] + 1);
+            for (int i = 0; i < n; i++) mc = Math.max(mc, pos[i][1] + Math.min(spans[i][0], s.cols));
             g.setCols(Math.max(s.cols, mc));
+            if (mc <= s.cols) alignRows(g, s);
             HorizontalScrollView hs = new HorizontalScrollView(this);
             hs.setHorizontalScrollBarEnabled(false);
             hs.setClipChildren(false);
@@ -1448,7 +1449,7 @@ public class MainActivity extends Activity implements Flyout.Host {
             @Override int radius() { return it.radius; }
             @Override void radius(int d) { it.radius = d; done(); }
             @Override int colour() { return it.bg; }
-            @Override void colour(int c) { it.bg = c; done(); }
+            @Override void colour(int c) { it.bg = c == 0 ? Item.AUTO : c; done(); }
             @Override String shadowLabel() { return it.shadow ? "on" : "off"; }
             @Override void toggleShadow() { it.shadow = !it.shadow; done(); }
             @Override int text() { return it.textColor; }
@@ -1613,13 +1614,14 @@ public class MainActivity extends Activity implements Flyout.Host {
         choiceRow(m, "Shape", shapeLabel(l.shape()), new String[]{"section default", "square", "circle"}, three, l.shape(), new AlignSet() {
             @Override public void set(int x) { l.shape(x); }
         });
-        if (l.square()) {
-            choiceRow(m, "Corner radius", l.radius() < 0 ? "section default" : l.radius() + " dp",
-                    new String[]{"section default", "0 dp", "4 dp", "8 dp", "10 dp", "14 dp", "20 dp", "28 dp"},
-                    new int[]{-1, 0, 4, 8, 10, 14, 20, 28}, l.radius(), new AlignSet() {
-                        @Override public void set(int x) { l.radius(x); }
-                    });
-        }
+        choiceRow(m, "Corner radius", !l.square() ? "none (circle)" : l.radius() < 0 ? "section default" : l.radius() + " dp",
+                new String[]{"section default", "0 dp", "4 dp", "8 dp", "10 dp", "14 dp", "20 dp", "28 dp"},
+                new int[]{-1, 0, 4, 8, 10, 14, 20, 28}, l.radius(), new AlignSet() {
+                    @Override public void set(int x) {
+                        if (x >= 0 && !l.square()) l.shape(1);
+                        l.radius(x);
+                    }
+                });
         m.add("Background colour…", new Runnable() {
             @Override public void run() {
                 Dialogs.colors(MainActivity.this, "Background colour", l.colour(), new Dialogs.ColorCb() {
@@ -3559,7 +3561,7 @@ public class MainActivity extends Activity implements Flyout.Host {
     private int backdrop(Section s, View grid, View v) {
         int under = background.colour();
         if (s.bgColor == 0) return under;
-        return over(s.bgColor == Item.AUTO && grid != null ? autoAt(grid) : s.bgColor, under);
+        return over(s.bgColor == Item.AUTO ? autoFill(under) : s.bgColor, under);
     }
 
     /** top (with its alpha) painted over an opaque colour. */
@@ -3732,7 +3734,7 @@ public class MainActivity extends Activity implements Flyout.Host {
         for (final LiveTiles.Info li : LiveTiles.discover(this)) {
             Drawable ic = null;
             try {
-                ic = pm.getApplicationIcon(li.pkg);
+                ic = Apps.small(this, pm.getApplicationIcon(li.pkg), Apps.MENU_PX);
             } catch (Exception ignored) {
             }
             m.addIcon(li.label + "  (live tile · " + li.appLabel + ")", ic, new Runnable() {
@@ -3753,7 +3755,7 @@ public class MainActivity extends Activity implements Flyout.Host {
             for (final AppWidgetProviderInfo p : ps) {
                 Drawable ic = null;
                 try {
-                    ic = pm.getApplicationIcon(p.provider.getPackageName());
+                    ic = Apps.small(this, pm.getApplicationIcon(p.provider.getPackageName()), Apps.MENU_PX);
                 } catch (Exception ignored) {
                 }
                 m.addIcon(p.loadLabel(pm) + "  (" + p.provider.getPackageName() + ")", ic, new Runnable() {
@@ -3876,7 +3878,7 @@ public class MainActivity extends Activity implements Flyout.Host {
             w.setFill(UI.CARD);
             final WidgetFrame wf = w;
             autoApply.add(new Runnable() {
-                @Override public void run() { wf.setFill(autoAt(wf)); }
+                @Override public void run() { wf.setFill(autoFill(backdrop(s, null, wf))); }
             });
         } else if (wbg != null) {
             w.setFill(wbg);
