@@ -1,6 +1,6 @@
 # Live tiles (contract, spec 1)
 
-![Preview](screenshots/preview2.png)
+![Preview](../screenshots/preview2.png)
 
 A way for an app to put **live content and working buttons** on this launcher's Home screen without the system widget
 service. It works on devices where binding widgets is blocked or missing, because the launcher itself draws the
