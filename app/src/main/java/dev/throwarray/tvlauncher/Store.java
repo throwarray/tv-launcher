@@ -27,7 +27,9 @@ final class Store {
     final List<Section> sections = new ArrayList<>();
     final List<Item> items = new ArrayList<>();
     boolean showHidden;
-    final Map<String, JSONObject> builtinState = new HashMap<>(); // built-in key -> its saved tile state
+    static final String[][] BUILTINS = {{"bi:apps", "All apps"}, {"bi:clock", "Date & time"}, {"bi:search", "Search"},
+            {"bi:guide", "TV guide"}, {"bi:net", "Network"}, {"bi:vpn", "VPN"}, {"bi:bt", "Bluetooth"},
+            {"bi:recents", "Recent apps"}, {"bi:notif", "Notifications"}, {"bi:settings", "Settings"}};
     String bgCredit;
     String defaultSection;      // where new shortcuts and installed apps go (null = the active tab)            // credit line for the last random photo, if that is the background
     final Map<Integer, String> liveTiles = new HashMap<>(); // negative id -> "pkg/cls" of a live-tile receiver
@@ -56,7 +58,7 @@ final class Store {
     private boolean loaded;
 
     Store(Context c) {
-        sp = c.getApplicationContext().getSharedPreferences("launcher", Context.MODE_PRIVATE);
+        sp = c.getApplicationContext().getSharedPreferences("launcher", Context.MODE_MULTI_PROCESS);
         load();
     }
 
@@ -75,7 +77,6 @@ final class Store {
         items.clear();
         showHidden = false;
         activeGroup = null;
-        builtinState.clear();
         bgCredit = null;
         defaultSection = null;
         showStatus = true;
@@ -95,7 +96,8 @@ final class Store {
         legacyAuto = false;
         cardColor = 0;
         hideHeader = false;
-        JSONObject legacyWidgets = null;
+        JSONObject legacyWidgets = null, old = null;
+        boolean seeded = false;
         if (raw != null) {
             try {
                 JSONObject o = new JSONObject(raw);
@@ -103,15 +105,6 @@ final class Store {
                 activeGroup = o.optString("active", null);
                 showStatus = o.optBoolean("status", true);
                 tileSeq = o.optInt("tseq", 0);
-                JSONObject bp = o.optJSONObject("bplace");
-                if (bp != null) {
-                    Iterator<String> pk = bp.keys();
-                    while (pk.hasNext()) {
-                        String k = pk.next();
-                        JSONObject state = bp.optJSONObject(k);
-                        if (state != null) builtinState.put(k, state);
-                    }
-                }
                 bgCredit = o.optString("bcred", null);
                 defaultSection = o.optString("defsec", null);
                 JSONObject lt = o.optJSONObject("ltiles");
@@ -143,10 +136,12 @@ final class Store {
                 if (g != null) for (int i = 0; i < g.length(); i++) groups.add(g.getString(i));
                 JSONArray sa = o.optJSONArray("sections");
                 if (sa != null) for (int i = 0; i < sa.length(); i++) sections.add(readSection(sa.getJSONObject(i)));
+                seeded = o.optBoolean("bseed");
+                if (!seeded) old = o.optJSONObject("bplace");
                 JSONArray a = o.optJSONArray("items");
                 if (a != null) for (int i = 0; i < a.length(); i++) {
                     Item ri = readItem(a.getJSONObject(i));
-                    if (ri.type != Item.BUILTIN) items.add(ri); // stale saved copies are ignored; they are regenerated
+                    if (seeded || ri.type != Item.BUILTIN) items.add(ri);
                 }
                 if (!o.optBoolean("arrow", true)) { // older builds had one global switch
                     for (Item i : items) if (i.type == Item.SHORTCUT) i.noArrow = true;
@@ -155,7 +150,7 @@ final class Store {
             } catch (JSONException ignored) {
             }
         }
-        addBuiltins();
+        if (!seeded) seedBuiltins(old);
         if (legacyAuto) {
             for (Item i : items) if (i.iconTextColor == -1) i.iconTextColor = Item.AUTO;
             for (Section s : sections) {
@@ -281,12 +276,7 @@ final class Store {
             if (activeGroup != null) o.put("active", activeGroup);
             o.put("status", showStatus);
             o.put("tseq", tileSeq);
-            JSONObject bp = new JSONObject();
-            for (Item i : items) {
-                if (i.type == Item.BUILTIN) builtinState.put(i.key, writeItem(i));
-            }
-            for (Map.Entry<String, JSONObject> e : builtinState.entrySet()) bp.put(e.getKey(), e.getValue());
-            o.put("bplace", bp);
+            o.put("bseed", true);
             if (bgCredit != null) o.put("bcred", bgCredit);
             if (defaultSection != null) o.put("defsec", defaultSection);
             JSONObject lt = new JSONObject();
@@ -313,7 +303,7 @@ final class Store {
             for (Section s : sections) sa.put(writeSection(s));
             o.put("sections", sa);
             JSONArray a = new JSONArray();
-            for (Item i : items) if (i.type != Item.BUILTIN) a.put(writeItem(i));
+            for (Item i : items) a.put(writeItem(i));
             o.put("items", a);
             String raw = o.toString();
             sp.edit().putString("data", raw).apply();
@@ -750,28 +740,44 @@ final class Store {
     }
 
     /** Built-in tiles (network, VPN, Bluetooth, recents, notifications, settings): generated each launch, never saved. */
-    /** Default status bar items: network, VPN and Bluetooth, then recents, notifications and settings (right-aligned). */
-    private void addBuiltins() {
+    /** First run, or an older save: one of each built-in at the start of the status bar, keeping what was saved. */
+    private void seedBuiltins(JSONObject old) {
         Section s = statusSection();
-        String[][] defs = {{"bi:apps", "All apps"}, {"bi:clock", "Date & time"}, {"bi:search", "Search"}, {"bi:guide", "TV guide"}, {"bi:net", "Network"}, {"bi:vpn", "VPN"}, {"bi:bt", "Bluetooth"},
-                {"bi:recents", "Recent apps"}, {"bi:notif", "Notifications"}, {"bi:settings", "Settings"}};
-        for (String[] d : defs) {
-            if (find(d[0]) != null) continue;
-            JSONObject st = builtinState.get(d[0]);
-            Item it = st != null ? readItem(st) : new Item(); // everything saved comes back as it was
-            it.type = Item.BUILTIN;
-            it.key = d[0];
-            it.defaultLabel = d[1];
-            it.group = "";
+        for (int n = BUILTINS.length - 1; n >= 0; n--) {
+            String[] d = BUILTINS[n];
+            JSONObject st = old == null ? null : old.optJSONObject(d[0]);
+            Item it = st != null ? readItem(st) : new Item();
+            builtin(it, d, d[0]);
             if (it.section == null || section(it.section) == null) it.section = s.id;
             items.add(it);
-        }
-        // the first status items sit at the start of the row, in the order above
-        for (int i = defs.length - 1; i >= 0; i--) {
-            Item it = find(defs[i][0]);
-            if (it != null && s.id.equals(it.section) && !s.order.contains(it.key)) s.order.add(0, it.key);
+            if (s.id.equals(it.section) && !s.order.contains(it.key)) s.order.add(0, it.key);
         }
     }
+
+    private static void builtin(Item it, String[] def, String key) {
+        it.type = Item.BUILTIN;
+        it.key = key;
+        it.defaultLabel = def[1];
+        if (it.group == null) it.group = "";
+    }
+
+    /** A fresh copy of a built-in with default settings. */
+    Item addBuiltin(Section s, String[] def) {
+        Item it = new Item();
+        builtin(it, def, def[0] + "#" + newId());
+        it.group = s.group;
+        it.section = s.id;
+        items.add(it);
+        s.order.add(0, it.key);
+        return it;
+    }
+
+    /** Deletes a tile and everything saved about it. */
+    void removeItem(Item it) {
+        for (Section s : sections) s.order.remove(it.key);
+        items.remove(it);
+    }
+
 
     /** The status bar: a single shared row (square tiles and one-row widgets), not part of any tab. */
     Section statusSection() {

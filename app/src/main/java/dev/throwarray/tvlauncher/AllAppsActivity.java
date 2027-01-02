@@ -187,7 +187,7 @@ public class AllAppsActivity extends Activity {
         col.addView(label, new LinearLayout.LayoutParams(-1, -2));
         cell.addView(col, new FrameLayout.LayoutParams(-1, -1));
 
-        int n = NotifService.countFor(pkg);
+        int n = Notifs.countFor(pkg);
         if (n > 0) {
             TextView badge = new TextView(this);
             badge.setText(n > 99 ? "99+" : String.valueOf(n));

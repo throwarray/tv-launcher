@@ -16,11 +16,13 @@ public class RecentsService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         running = true;
+        getContentResolver().notifyChange(NotifProvider.URI, null);
     }
 
     @Override
     public boolean onUnbind(Intent intent) {
         running = false;
+        getContentResolver().notifyChange(NotifProvider.URI, null);
         return super.onUnbind(intent);
     }
 

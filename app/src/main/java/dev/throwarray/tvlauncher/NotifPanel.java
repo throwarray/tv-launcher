@@ -1,11 +1,9 @@
 package dev.throwarray.tvlauncher;
 
-import android.app.Notification;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.drawable.StateListDrawable;
-import android.service.notification.StatusBarNotification;
 import android.text.TextUtils;
 import android.text.format.DateUtils;
 import android.view.Gravity;
@@ -55,13 +53,12 @@ final class NotifPanel extends LinearLayout {
         bar.setOrientation(HORIZONTAL);
         markAll = UI.chip(c, "Mark all read");
         markAll.setOnClickListener(new OnClickListener() {
-            @Override public void onClick(View v) { NotifService.markAllRead(c); }
+            @Override public void onClick(View v) { Notifs.markAllRead(); }
         });
         clear = UI.chip(c, "Clear all");
         clear.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) {
-                NotifService s = NotifService.instance;
-                if (s != null) s.cancelAllNotifications();
+                Notifs.dismissAll();
             }
         });
         TextView close = UI.chip(c, "Close");
@@ -99,9 +96,9 @@ final class NotifPanel extends LinearLayout {
         addView(sv, new LayoutParams(-1, 0, 1f));
     }
 
-    private View row(final Context c, final StatusBarNotification s) {
+    private View row(final Context c, final Notifs.Note s) {
         PackageManager pm = c.getPackageManager();
-        final boolean isRead = NotifService.isRead(s);
+        final boolean isRead = s.read;
         final Row r = new Row();
         LinearLayout wrap = new LinearLayout(c);
         wrap.setOrientation(HORIZONTAL);
@@ -127,7 +124,7 @@ final class NotifPanel extends LinearLayout {
 
         ImageView icon = new ImageView(c);
         try {
-            icon.setImageDrawable(Apps.small(icon.getContext(), pm.getApplicationIcon(s.getPackageName()), Apps.ICON_PX));
+            icon.setImageDrawable(Apps.small(icon.getContext(), pm.getApplicationIcon(s.pkg), Apps.ICON_PX));
         } catch (Exception ignored) {
         }
         main.addView(icon, new LayoutParams(UI.dp(c, 40), UI.dp(c, 40)));
@@ -138,21 +135,20 @@ final class NotifPanel extends LinearLayout {
         cp.leftMargin = p;
         main.addView(col, cp);
 
-        Notification n = s.getNotification();
-        CharSequence title = n.extras.getCharSequence(Notification.EXTRA_TITLE);
-        CharSequence text = n.extras.getCharSequence(Notification.EXTRA_TEXT);
+        CharSequence title = s.title;
+        CharSequence text = s.text;
         String app;
         try {
-            app = pm.getApplicationLabel(pm.getApplicationInfo(s.getPackageName(), 0)).toString();
+            app = pm.getApplicationLabel(pm.getApplicationInfo(s.pkg, 0)).toString();
         } catch (Exception e) {
-            app = s.getPackageName();
+            app = s.pkg;
         }
-        String when = DateUtils.getRelativeTimeSpanString(s.getPostTime()).toString();
-        col.addView(line(c, app + " · " + when + (s.isOngoing() ? " · ongoing" : ""), UI.DIM, 12, 1));
+        String when = DateUtils.getRelativeTimeSpanString(s.time).toString();
+        col.addView(line(c, app + " · " + when + (s.ongoing ? " · ongoing" : ""), UI.DIM, 12, 1));
         if (!TextUtils.isEmpty(title)) col.addView(line(c, title.toString(), UI.TEXT, 15, 1));
         if (!TextUtils.isEmpty(text)) col.addView(line(c, text.toString(), UI.DIM, 13, 2));
 
-        final PendingIntent pi = n.contentIntent;
+        final PendingIntent pi = s.intent;
         main.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) {
                 if (pi == null) {
@@ -161,7 +157,7 @@ final class NotifPanel extends LinearLayout {
                 }
                 try {
                     pi.send();
-                    NotifService.setRead(c, s, true); // opening it counts as reading it
+                    Notifs.setRead(s.key, true); // opening it counts as reading it
                     host.close();
                 } catch (PendingIntent.CanceledException e) {
                     Dialogs.toast(c, "That notification can't be opened any more");
@@ -169,11 +165,11 @@ final class NotifPanel extends LinearLayout {
             }
         });
 
-        if (!s.isOngoing()) {
+        if (!s.ongoing) {
             TextView rd = UI.chip(c, isRead ? "Unread" : "Read");
             rd.setContentDescription(isRead ? "Mark as unread" : "Mark as read");
             rd.setOnClickListener(new OnClickListener() {
-                @Override public void onClick(View v) { NotifService.setRead(c, s, !isRead); }
+                @Override public void onClick(View v) { Notifs.setRead(s.key, !isRead); }
             });
             LayoutParams rp = new LayoutParams(-2, -2);
             rp.leftMargin = UI.dp(c, 6);
@@ -184,8 +180,7 @@ final class NotifPanel extends LinearLayout {
             x.setContentDescription("Dismiss");
             x.setOnClickListener(new OnClickListener() {
                 @Override public void onClick(View v) {
-                    NotifService svc = NotifService.instance;
-                    if (svc != null) svc.cancelNotification(s.getKey());
+                    Notifs.dismiss(s.key);
                 }
             });
             LayoutParams xp = new LayoutParams(-2, -2);
@@ -220,10 +215,10 @@ final class NotifPanel extends LinearLayout {
                 else if (f == r.dismiss) { idx = i; which = 2; }
             }
         }
-        boolean access = NotifService.instance != null;
-        List<StatusBarNotification> data = new ArrayList<>(NotifService.active);
+        boolean access = Notifs.connected;
+        List<Notifs.Note> data = new ArrayList<>(Notifs.active);
         list.removeAllViews();
-        for (StatusBarNotification s : data) list.addView(row(c, s));
+        for (Notifs.Note s : data) list.addView(row(c, s));
         grant.setVisibility(access ? GONE : VISIBLE);
         clear.setVisibility(access ? VISIBLE : GONE);
         markAll.setVisibility(access ? VISIBLE : GONE);

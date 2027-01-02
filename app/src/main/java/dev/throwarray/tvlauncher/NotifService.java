@@ -2,8 +2,6 @@ package dev.throwarray.tvlauncher;
 
 import android.app.Notification;
 import android.content.Context;
-import android.os.Handler;
-import android.os.Looper;
 import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
@@ -16,17 +14,15 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CopyOnWriteArrayList;
 
 /** Feeds the tile badges, header count and notification centre. */
 public class NotifService extends NotificationListenerService {
     static volatile NotifService instance;
-    static final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
+    private static Context app; // for announcing changes to the screens' process
     static volatile List<StatusBarNotification> active = Collections.emptyList();
     static volatile Map<String, Integer> counts = Collections.emptyMap();
     static volatile int total;
 
-    private static final Handler main = new Handler(Looper.getMainLooper());
 
     // "Read" is launcher-side state: id = key + post time, so an updated notification becomes unread again.
     private static final Set<String> readIds = new HashSet<>();
@@ -117,6 +113,7 @@ public class NotifService extends NotificationListenerService {
 
     @Override public void onListenerConnected() {
         instance = this;
+        app = getApplicationContext();
         loadRead(this);
         refresh();
     }
@@ -127,6 +124,9 @@ public class NotifService extends NotificationListenerService {
         counts = Collections.emptyMap();
         total = 0;
         fire();
+        if (android.os.Build.VERSION.SDK_INT >= 24 && accessEnabled(this)) {
+            requestRebind(new android.content.ComponentName(this, NotifService.class));
+        }
     }
 
     @Override public void onNotificationPosted(StatusBarNotification sbn) {
@@ -135,6 +135,7 @@ public class NotifService extends NotificationListenerService {
     }
 
     @Override public void onNotificationRemoved(StatusBarNotification sbn) {
+        HeadsUp.forget(sbn.getKey());
         refresh();
     }
 
@@ -170,10 +171,6 @@ public class NotifService extends NotificationListenerService {
     }
 
     private static void fire() {
-        main.post(new Runnable() {
-            @Override public void run() {
-                for (Runnable r : listeners) r.run();
-            }
-        });
+        if (app != null) app.getContentResolver().notifyChange(NotifProvider.URI, null);
     }
 }

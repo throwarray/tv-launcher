@@ -15,6 +15,7 @@
 
     <application
         android:name=".LauncherApp"
+        android:process=":ui"
         android:allowBackup="false"
         android:banner="@drawable/banner"
         android:icon="@drawable/ic_launcher"
@@ -114,6 +115,7 @@
 
         <service
             android:name=".RecentsService"
+            android:process="${applicationId}"
             android:exported="true"
             android:label="@string/recents_service_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
@@ -127,6 +129,7 @@
 
         <service
             android:name=".NotifService"
+            android:process="${applicationId}"
             android:exported="true"
             android:label="@string/app_name"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
@@ -134,6 +137,13 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <!-- Background process (services): what the screens ask it for -->
+        <provider
+            android:name=".NotifProvider"
+            android:authorities="${applicationId}.notifs"
+            android:process="${applicationId}"
+            android:exported="false" />
 
         <provider
             android:name="rikka.shizuku.ShizukuProvider"

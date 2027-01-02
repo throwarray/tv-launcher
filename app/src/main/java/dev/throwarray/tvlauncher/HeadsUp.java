@@ -36,7 +36,7 @@ final class HeadsUp {
     private HeadsUp() {}
 
     private static SharedPreferences sp(Context c) {
-        return c.getApplicationContext().getSharedPreferences("headsup", Context.MODE_PRIVATE);
+        return c.getApplicationContext().getSharedPreferences("headsup", Context.MODE_MULTI_PROCESS);
     }
 
     static boolean enabled(Context c) {
@@ -92,6 +92,10 @@ final class HeadsUp {
         if (last.size() > 100) last.clear();
         last.put(sbn.getKey(), sig);
         show(c, sbn.getPackageName(), title, text);
+    }
+
+    static void forget(String key) {
+        last.remove(key);
     }
 
     static void show(final Context c, final String pkg, final CharSequence title, final CharSequence text) {

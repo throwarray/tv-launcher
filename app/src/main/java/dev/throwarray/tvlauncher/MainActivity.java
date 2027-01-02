@@ -146,7 +146,7 @@ public class MainActivity extends Activity implements Flyout.Host {
         f.addAction(Intent.ACTION_PACKAGE_REPLACED);
         f.addDataScheme("package");
         registerReceiver(pkgReceiver, f);
-        NotifService.listeners.add(notifListener);
+        Notifs.listeners.add(notifListener);
         LiveTiles.listener = liveListener;
         String resume = getSharedPreferences("resume", MODE_PRIVATE).getString("focus", null);
         getSharedPreferences("resume", MODE_PRIVATE).edit().clear().apply();
@@ -202,7 +202,7 @@ public class MainActivity extends Activity implements Flyout.Host {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        NotifService.listeners.remove(notifListener);
+        Notifs.listeners.remove(notifListener);
         if (LiveTiles.listener == liveListener) LiveTiles.listener = null;
         try {
             unregisterReceiver(pkgReceiver);
@@ -241,19 +241,19 @@ public class MainActivity extends Activity implements Flyout.Host {
 
     private final Runnable notifListener = new Runnable() {
         @Override public void run() {
-            header.setNotifCount(NotifService.total);
+            header.setNotifCount(Notifs.total);
             for (Tile t : tiles) t.setBadge(badgeFor(t.item));
             if (panel.isShown()) panel.refresh();
         }
     };
 
     private int badgeFor(Item it) {
-        if (it.type == Item.BUILTIN) return "bi:notif".equals(it.key) ? NotifService.total : 0;
+        if (it.type == Item.BUILTIN) return "bi:notif".equals(it.kind()) ? Notifs.total : 0;
         if (it.type == Item.SHORTCUT) return 0; // shortcuts don't show a count: it reads as alerts
-        if (it.type != Item.FOLDER) return NotifService.countFor(it.pkg);
+        if (it.type != Item.FOLDER) return Notifs.countFor(it.pkg);
         int n = 0;
         Section s = store.section(it.section);
-        if (s != null) for (Item c : store.itemsIn(s, it.key, true)) n += NotifService.countFor(c.pkg);
+        if (s != null) for (Item c : store.itemsIn(s, it.key, true)) n += Notifs.countFor(c.pkg);
         return n;
     }
 
@@ -803,7 +803,7 @@ public class MainActivity extends Activity implements Flyout.Host {
                 t.setIconScale(it.iconScale / 100f);
                 t.setIconAlign(it.iconAlign);
                 t.resize(m[2] + (lp.cs - 1) * m[0], m[3] + (lp.rs - 1) * m[1]);
-                if (it.type == Item.BUILTIN && "bi:clock".equals(it.key)) t.setClock(it.iconScale / 100f, it.iconAlign);
+                if (it.type == Item.BUILTIN && "bi:clock".equals(it.kind())) t.setClock(it.iconScale / 100f, it.iconAlign);
                 int textColour = it.textColor != 0 ? it.textColor : s.textColor;
                 if (textColour != 0) t.setTextColour(textColour);
                 final Tile ct = t;
@@ -1169,7 +1169,7 @@ public class MainActivity extends Activity implements Flyout.Host {
         }
         if (it.type == Item.BUILTIN) {
             try {
-            switch (it.key) {
+            switch (it.kind()) {
                 case "bi:apps": startActivity(new Intent(this, AllAppsActivity.class)); break;
                 case "bi:guide": showActionChooser(it); break;
                 case "bi:clock": HeaderView.launch(this, new Intent(Settings.ACTION_DATE_SETTINGS)); break;
@@ -1177,7 +1177,7 @@ public class MainActivity extends Activity implements Flyout.Host {
                 case "bi:recents": startActivity(new Intent(this, RecentsActivity.class)); break;
                 case "bi:notif": togglePanel(); break;
                 case "bi:settings": showLauncherMenu(); break;
-                case "bi:vpn": HeaderView.launchFirst(this, new Intent(Settings.ACTION_VPN_SETTINGS), new Intent(Settings.ACTION_WIRELESS_SETTINGS)); break;
+                case "bi:vpn": openVpn(); break;
                 case "bi:bt": HeaderView.launchFirst(this,
                         new Intent().setComponent(new ComponentName("com.amazon.tv.settings.v2",
                                 "com.amazon.tv.settings.v2.tv.controllers_bluetooth_devices.ControllersAndBluetoothActivity")),
@@ -1277,6 +1277,14 @@ public class MainActivity extends Activity implements Flyout.Host {
         Dialogs.Menu m = new Dialogs.Menu(this, it.displayLabel()).rebuild(new Runnable() {
             @Override public void run() { showTileMenu(it); }
         });
+        if (it.type != Item.FOLDER) {
+            m.add("Open app", new Runnable() {
+                @Override public void run() {
+                    flyout.dismiss();
+                    launch(it);
+                }
+            });
+        }
         if (it.type == Item.FOLDER) {
             m.add("Open", new Runnable() {
                 @Override public void run() { launch(it); }
@@ -1295,6 +1303,17 @@ public class MainActivity extends Activity implements Flyout.Host {
         if (it.type == Item.APP) {
             m.add("Shizuku actions…", new Runnable() {
                 @Override public void run() { shizukuMenu(it); }
+            });
+        }
+        if (it.type == Item.BUILTIN) {
+            m.addClose("Remove", new Runnable() {
+                @Override public void run() {
+                    store.removeItem(it);
+                    Apps.deleteCustomIcon(MainActivity.this, it);
+                    store.save();
+                    rebuildGrid(null);
+                    focusFirstTile();
+                }
             });
         }
         if (it.type == Item.SHORTCUT) {
@@ -1360,7 +1379,7 @@ public class MainActivity extends Activity implements Flyout.Host {
         if (it.type == Item.APP && badgeFor(it) > 0) {
             m.add("Mark notifications read", new Runnable() {
                 @Override public void run() {
-                    NotifService.markPackageRead(MainActivity.this, it.pkg);
+                    Notifs.markPackageRead(it.pkg);
                     rebuildGrid(it.key);
                 }
             });
@@ -1730,7 +1749,7 @@ public class MainActivity extends Activity implements Flyout.Host {
         Dialogs.Menu m = new Dialogs.Menu(this, "Icon").rebuild(new Runnable() {
             @Override public void run() { showIconMenu(it); }
         });
-        final boolean picture = it.type != Item.FOLDER && !"bi:clock".equals(it.key);
+        final boolean picture = it.type != Item.FOLDER && !"bi:clock".equals(it.kind());
         if (it.type == Item.SHORTCUT) {
             m.add("Shortcut arrow: " + (it.noArrow ? "hidden" : "shown"), new Runnable() {
                 @Override public void run() {
@@ -2829,7 +2848,7 @@ public class MainActivity extends Activity implements Flyout.Host {
     /** What a built-in tile does when tapped: press a remote key, or pick an app or screen (or go back to the default). */
     private void showActionChooser(final Item it) {
         Dialogs.Menu m = new Dialogs.Menu(this, it.displayLabel());
-        if ("bi:guide".equals(it.key)) {
+        if ("bi:guide".equals(it.kind())) {
             m.addClose("Open the TV guide", new Runnable() {
                 @Override public void run() {
                     it.action = "guide:";
@@ -2886,6 +2905,43 @@ public class MainActivity extends Activity implements Flyout.Host {
     }
 
     /** Fire TV's guide screen, else the standard Android TV "view programmes / channels" requests. */
+    private void openVpnSettings() {
+        HeaderView.launchFirst(this, new Intent(Settings.ACTION_VPN_SETTINGS), new Intent(Settings.ACTION_WIRELESS_SETTINGS));
+    }
+
+    private boolean openApp(String pkg) {
+        Intent i = getPackageManager().getLeanbackLaunchIntentForPackage(pkg);
+        if (i == null) i = getPackageManager().getLaunchIntentForPackage(pkg);
+        if (i == null) return false;
+        startActivity(i);
+        return true;
+    }
+
+    /** The only installed VPN app, or (with Shizuku) the one whose VPN service is running; else VPN settings. */
+    private void openVpn() {
+        final List<ComponentName> apps = new ArrayList<>();
+        for (ResolveInfo r : getPackageManager().queryIntentServices(new Intent("android.net.VpnService"), 0)) {
+            apps.add(new ComponentName(r.serviceInfo.packageName, r.serviceInfo.name));
+        }
+        if (!HeaderView.vpnOn || apps.isEmpty()) {
+            openVpnSettings();
+        } else if (apps.size() == 1) {
+            if (!openApp(apps.get(0).getPackageName())) openVpnSettings();
+        } else if (ShizukuHelper.ready()) {
+            ShizukuHelper.exec("dumpsys activity services", new ShizukuHelper.Result() {
+                @Override public void done(String out) {
+                    for (ComponentName c : apps) {
+                        if ((out.contains(c.flattenToShortString() + "}") || out.contains(c.flattenToString() + "}"))
+                                && openApp(c.getPackageName())) return;
+                    }
+                    openVpnSettings();
+                }
+            });
+        } else {
+            openVpnSettings();
+        }
+    }
+
     private void openGuide() {
         final String amazon = "com.amazon.tv.livetv/.GuideWrapperActivity";
         Intent[] tries = {
@@ -3015,7 +3071,7 @@ public class MainActivity extends Activity implements Flyout.Host {
             @Override public void run() {
                 HeadsUp.setEnabled(MainActivity.this, !on);
                 if (!on && !HeadsUp.canShow(MainActivity.this)) grantOverlay();
-                else if (!on && NotifService.instance == null) Dialogs.toast(MainActivity.this, "Popups need notification access (Permissions & Shizuku)");
+                else if (!on && !Notifs.connected) Dialogs.toast(MainActivity.this, "Popups need notification access (Permissions & Shizuku)");
             }
         });
         m.add("Include quiet notifications: " + (HeadsUp.includeQuiet(this) ? "on" : "off"), new Runnable() {
@@ -3085,7 +3141,7 @@ public class MainActivity extends Activity implements Flyout.Host {
                 Dialogs.toast(MainActivity.this, msg == null ? "Shizuku is connected" : msg);
             }
         });
-        m.add("Notification access: " + (NotifService.instance != null ? "on" : "off"), new Runnable() {
+        m.add("Notification access: " + (Notifs.connected ? "on" : "off"), new Runnable() {
             @Override public void run() { grantNotificationAccess(); }
         });
         m.add("Widget permission: " + (canBindWidgets() ? "on" : "off"), new Runnable() {
@@ -3105,7 +3161,7 @@ public class MainActivity extends Activity implements Flyout.Host {
         m.add("Notification popups…", new Runnable() {
             @Override public void run() { showPopupsMenu(); }
         });
-        m.add("Recents tracking: " + (RecentsService.running ? "on" : "off"), new Runnable() {
+        m.add("Recents tracking: " + (Notifs.recents ? "on" : "off"), new Runnable() {
             @Override public void run() { enableRecentsTracking(); }
         });
         m.add("Default home: " + (isDefaultHome() ? "on" : "off"), new Runnable() {
@@ -3127,7 +3183,7 @@ public class MainActivity extends Activity implements Flyout.Host {
 
     /** Turns on the accessibility service behind the recents list (and the app-switch key). */
     private void enableRecentsTracking() {
-        if (RecentsService.running) {
+        if (Notifs.recents) {
             Dialogs.toast(this, "Recents tracking is already on");
             return;
         }
@@ -3724,10 +3780,13 @@ public class MainActivity extends Activity implements Flyout.Host {
             }
         });
         m.sep();
-        for (final Item b : store.items) {
-            if (b.type != Item.BUILTIN) continue;
-            m.addIcon(b.displayLabel() + "  (built-in tile)", Apps.builtinPreview(this, b.key), new Runnable() {
-                @Override public void run() { placeBuiltin(s, b); }
+        for (final String[] d : Store.BUILTINS) {
+            m.addIcon(d[1] + "  (built-in tile)", Apps.builtinPreview(this, d[0]), new Runnable() {
+                @Override public void run() {
+                    Item made = store.addBuiltin(s, d);
+                    store.save();
+                    rebuildGrid(made.key);
+                }
             });
         }
         m.sep();
@@ -3771,14 +3830,6 @@ public class MainActivity extends Activity implements Flyout.Host {
 
     // ------------------------------------------------------------------ live tiles
 
-    private void placeBuiltin(Section s, Item b) {
-        b.section = s.id;
-        b.folder = null;
-        b.hidden = false;
-        if (!s.order.contains(b.key)) s.order.add(0, b.key);
-        store.save();
-        rebuildGrid(b.key);
-    }
 
     private LiveTiles.Info liveInfoFor(int tileId) {
         String comp = store.liveTiles.get(tileId);

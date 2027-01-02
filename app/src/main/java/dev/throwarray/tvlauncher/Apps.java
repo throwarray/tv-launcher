@@ -405,7 +405,7 @@ final class Apps {
     static Drawable builtinIcon(Context c, Item it) {
         int res;
         boolean off = false;
-        switch (it.key) {
+        switch (it.kind()) {
             case "bi:net":
                 res = HeaderView.netKind == 2 ? R.drawable.ic_ethernet : HeaderView.netKind == 3 ? R.drawable.ic_cell : R.drawable.ic_wifi;
                 off = HeaderView.netKind == 0;

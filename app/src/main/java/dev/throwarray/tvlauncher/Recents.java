@@ -47,7 +47,7 @@ final class Recents {
     // ------------------------------------------------------------------ MRU recorded by the accessibility service
 
     private static SharedPreferences sp(Context c) {
-        return c.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        return c.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_MULTI_PROCESS);
     }
 
     static List<String> mru(Context c) {

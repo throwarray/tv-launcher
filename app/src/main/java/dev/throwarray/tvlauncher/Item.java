@@ -2,6 +2,12 @@ package dev.throwarray.tvlauncher;
 
 /** One tile on the home screen: an installed app or a shortcut. */
 final class Item {
+    /** A built-in's type: "bi:net" for both "bi:net" and its copy "bi:net#12". */
+    String kind() {
+        int h = key.indexOf('#');
+        return h < 0 ? key : key.substring(0, h);
+    }
+
     static final int APP = 0, SHORTCUT = 1, FOLDER = 2, BUILTIN = 3, SPACER = 4; // SPACER: an empty stub of spanC x spanR cells // BUILTIN: network, VPN, Bluetooth, recents, notifications, settings
     static final int MODE_AUTO = 0, MODE_BANNER = 1, MODE_ICON = 2, MODE_ROUND = 3;
 
